@@ -225,7 +225,9 @@ static int PALConvertVideo(NSString *src, NSString *dir, int expect, void (^tick
 @property (nonatomic, strong) UILabel *label, *tip;
 @property (nonatomic) double fraction;
 @property (nonatomic, strong) NSTimer *tipTimer;
+@property (nonatomic, weak) CAGradientLayer *shadeLayer;
 @property (nonatomic) NSUInteger tipIndex;
+@property (nonatomic, strong) NSMutableArray<NSString *> *tipOrder;
 @end
 
 @implementation PALInstallViewController
@@ -236,6 +238,7 @@ static int PALConvertVideo(NSString *src, NSString *dir, int expect, void (^tick
 
 static NSArray<NSString *> *PALTips(void)
 {
+    // 一次等待约 1.5 分钟（iPhone 17 Pro Max 实测 1 分 38 秒）× 每 3.5 秒一句 ≈ 28 句；备 40 句，洗牌后不重复
     return @[@"李大娘：菜都上桌了，还磨蹭什么！",
              @"拜月教主被罚端菜，已经端到第 %d 盘……",
              @"酒剑仙：再来一口，就一口……",
@@ -245,7 +248,37 @@ static NSArray<NSString *> *PALTips(void)
              @"阿奴的串串烤好啦！",
              @"石长老扇炭火扇得满脸是灰",
              @"彩依的小蝴蝶飞到了锅边",
-             @"林天南难得笑了一次，快记下来"];
+             @"林天南难得笑了一次，快记下来",
+             @"金蟾鬼母切菜切得飞快，案板都在冒烟",
+             @"盖罗娇给大家倒茶，笑得有点勉强",
+             @"刘晋元举杯：「今日不醉不归！」",
+             @"唐钰悄悄给彩依夹了一块豆腐",
+             @"李大娘：逍遥，不许光吃肉！",
+             @"酒剑仙的葫芦又见底了",
+             @"拜月教主的围裙是粉色的，没人敢笑",
+             @"灵儿说锅里的汤要多煮一会儿",
+             @"月如抢到了最后一片牛肉",
+             @"阿奴悄悄往锅里加了一把苗疆辣椒",
+             @"石长老：这火候，老夫当年……",
+             @"彩依说今晚的月亮特别圆",
+             @"林天南给月如夹菜，月如愣住了",
+             @"逍遥：大娘，再来三碗饭！",
+             @"毒娘子：放心，这锅真的没毒",
+             @"盖罗娇偷偷尝了一口，眼睛亮了",
+             @"酒剑仙开始教大家醉仙望月步",
+             @"拜月教主：下一桌的菜马上就来……",
+             @"灵儿给每个人都准备了一份甜点",
+             @"刘晋元在给大家念新写的诗",
+             @"唐钰算了算，这顿饭吃掉了三两银子",
+             @"金蟾鬼母：葱花要不要？",
+             @"阿奴和月如在比谁吃得辣",
+             @"李大娘端来了刚出锅的包子",
+             @"月如：逍遥哥哥，你的筷子伸太长了！",
+             @"石长老的扇子扇灭了隔壁的灯笼",
+             @"林天南：吃完再练剑",
+             @"彩依的蝴蝶停在了酒剑仙的鼻尖上",
+             @"拜月教主收碗时打碎了一个盘子",
+             @"灵儿：大家慢慢吃，锅里还有很多"];
 }
 
 - (void)viewDidLoad
@@ -254,24 +287,25 @@ static NSArray<NSString *> *PALTips(void)
     self.view.backgroundColor = UIColor.blackColor;
     UIImage *bg = [UIImage imageWithContentsOfFile:[[NSBundle mainBundle] pathForResource:@"install_bg" ofType:@"jpg"]];
 
+    // 底图是扩画到 2.17:1 的宽版（work/install_art/widen.py）：iPhone 横屏正好铺满不裁人，iPad 只裁两侧扩画部分
     UIImageView *back = [[UIImageView alloc] initWithImage:bg];
     back.contentMode = UIViewContentModeScaleAspectFill;
+    back.clipsToBounds = YES;
     back.frame = self.view.bounds;
     back.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:back];
-    UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleDark]];
-    blur.frame = self.view.bounds;
-    blur.autoresizingMask = back.autoresizingMask;
-    [self.view addSubview:blur];
-
-    UIImageView *front = [[UIImageView alloc] initWithImage:bg];
-    front.contentMode = UIViewContentModeScaleAspectFit;
-    front.frame = self.view.bounds;
-    front.autoresizingMask = back.autoresizingMask;
-    front.layer.shadowColor = UIColor.blackColor.CGColor;
-    front.layer.shadowOpacity = 0.6;
-    front.layer.shadowRadius = 18;
-    [self.view addSubview:front];
+    // 底部渐暗：进度条和小字压在热闹的画面上也看得清
+    UIView *shade = [[UIView alloc] initWithFrame:self.view.bounds];
+    shade.autoresizingMask = back.autoresizingMask;
+    shade.userInteractionEnabled = NO;
+    CAGradientLayer *sg = [CAGradientLayer layer];
+    sg.colors = @[(id)[UIColor colorWithWhite:0 alpha:0].CGColor, (id)[UIColor colorWithWhite:0 alpha:0.65].CGColor];
+    sg.locations = @[@0.62, @1.0];
+    sg.frame = CGRectMake(0, 0, 4000, 4000);
+    sg.name = @"shade";
+    [shade.layer addSublayer:sg];
+    [self.view addSubview:shade];
+    self.shadeLayer = sg;
 
     // 桃花瓣
     CAEmitterLayer *em = [CAEmitterLayer layer];
@@ -338,6 +372,9 @@ static NSArray<NSString *> *PALTips(void)
     [super viewDidLayoutSubviews];
     CGRect b = self.view.bounds;
     UIEdgeInsets safe = self.view.safeAreaInsets;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    self.shadeLayer.frame = b;
+    [CATransaction commit];
     CGFloat w = MIN(b.size.width * 0.56, 560), h = 18;
     CGFloat y = b.size.height - safe.bottom - 58;
     self.track.frame = CGRectMake((b.size.width - w) / 2, y, w, h);
@@ -358,8 +395,14 @@ static NSArray<NSString *> *PALTips(void)
 
 - (void)nextTip
 {
-    NSArray *t = PALTips();
-    NSString *s = t[self.tipIndex++ % t.count];
+    if (self.tipOrder.count == 0) {                 // 洗牌：一轮里每句只出现一次
+        self.tipOrder = [PALTips() mutableCopy];
+        for (NSUInteger i = self.tipOrder.count; i > 1; i--)
+            [self.tipOrder exchangeObjectAtIndex:i - 1 withObjectAtIndex:arc4random_uniform((uint32_t)i)];
+    }
+    NSString *s = self.tipOrder.lastObject;
+    [self.tipOrder removeLastObject];
+    self.tipIndex++;
     if ([s containsString:@"%d"]) s = [NSString stringWithFormat:s, (int)(self.fraction * 300) + 1];
     [UIView transitionWithView:self.tip duration:0.4 options:UIViewAnimationOptionTransitionCrossDissolve
                     animations:^{ self.tip.text = s; } completion:nil];

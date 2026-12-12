@@ -136,6 +136,19 @@ int sdlpal_main(int argc, char **argv)
     if (![fileMgr fileExistsAtPath:cfg] && [fileMgr fileExistsAtPath:def])
         [fileMgr copyItemAtPath:def toPath:cfg error:nil];
 
+    // 清掉老装法拷进 Documents 的数据（2026-12-12 用户同意删）：App 包自带 game/ 时，Documents 里和它同名的游戏文件、
+    // 旧美术包 hd2d 都不会再被读到。存档 *.rpg、配置、日志、画面设置不在 game/ 里，不会删
+    NSString *bundleGame = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"game"];
+    if ([fileMgr fileExistsAtPath:[bundleGame stringByAppendingPathComponent:@"Sss.mkf"]]) {
+        NSMutableArray *old = [[fileMgr contentsOfDirectoryAtPath:bundleGame error:nil] mutableCopy];
+        [old addObjectsFromArray:@[@"hd2d", @"dtest"]];
+        for (NSString *name in old) {
+            if ([name hasSuffix:@".default"] || [name isEqualToString:@"sdlpal.cfg"]) continue;
+            NSString *p = [docPath stringByAppendingPathComponent:name];
+            if ([fileMgr fileExistsAtPath:p]) [fileMgr removeItemAtPath:p error:nil];
+        }
+    }
+
     if ([PALInstaller needsInstall]) {
         [self runInstaller];
     } else {
