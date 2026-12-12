@@ -9,6 +9,7 @@
 //                               在时间窗内每隔一段时间按一次键（search/menu/up/down/left/right），
 //                               用来自动翻过对话、在战斗里出招。最多 12 条，用分号隔开。
 //                               键名 tab 模拟 Tab（切换高清 / 原版画面）。
+//   SDLPAL_AUTO_REC=<起始ms>:<结束ms>[:<间隔ms>]  时间窗内连续截图 r0000.bmp…（默认 67ms ≈ 15 帧/秒，录视频用）。
 //   SDLPAL_AUTO_SHOTS=<毫秒>:<文件>[;<毫秒>:<文件>...]
 //                               到点截取玩家看到的整帧（高清开启时是高清帧），存为 BMP。
 //   SDLPAL_AUTO_BATTLE=<毫秒>:<敌人队伍号>[:<战斗背景号>]
@@ -288,6 +289,23 @@ PAL_AutoTick(
 		UTIL_LogOutput(LOGLEVEL_WARNING, "[AUTO] %llu ms: capture %s\n",
 			(unsigned long long)now, gAuto.rgszShot[gAuto.iNextShot]);
 		gAuto.iNextShot++;
+	}
+
+	{
+		//
+		// SDLPAL_AUTO_REC=<起始ms>:<结束ms>:<间隔ms>：时间窗内每隔一段截一帧 r0000.bmp、r0001.bmp…（2026-12-12 录宣传视频；
+		// AUTO_SHOTS 最多 32 张，录不了连续画面）
+		//
+		static Uint64 qwNext = 0; static int iFrame = 0;
+		const char *rc = SDL_getenv("SDLPAL_AUTO_REC");
+		unsigned long a0 = 0, a1 = 0, step = 67;
+		if (rc && SDL_sscanf(rc, "%lu:%lu:%lu", &a0, &a1, &step) >= 2 && now >= a0 && now < a1 && now >= qwNext)
+		{
+			if (qwNext == 0) qwNext = a0;
+			VIDEO_CaptureNextFrame(PAL_va(0, "r%04d.bmp", iFrame++));
+			qwNext += step;
+			while (qwNext <= now) qwNext += step;     // 落后了就跳帧，不连拍
+		}
 	}
 
 	{
