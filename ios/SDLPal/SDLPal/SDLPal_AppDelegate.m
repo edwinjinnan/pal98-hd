@@ -33,6 +33,8 @@
 #endif
 
 #include "palcfg.h"
+#include "util.h"
+#include "PALInstaller.inc"
 
 static int forward_argc;
 static char **forward_argv;
@@ -68,6 +70,7 @@ int sdlpal_main(int argc, char **argv)
 @interface SDLPalAppDelegate ()
 /** in settings or in game? */
 @property (nonatomic) BOOL isInGame;
+@property (nonatomic) BOOL isInstalling;
 
 @end
 
@@ -117,7 +120,7 @@ int sdlpal_main(int argc, char **argv)
 {
     // iOS Files app will not show other app with no file inside documents. Create placeholder if needed.
     NSFileManager *fileMgr = [NSFileManager defaultManager];
-    NSString *docPath = [NSString stringWithUTF8String:UTIL_BasePath()];
+    NSString *docPath = [NSString stringWithUTF8String:UTIL_SavePath()];   // 单文件 IPA 里 BasePath 是只读的 App 包
     NSString *placeholderPath =[NSString stringWithFormat:@"%@/placeholder", docPath];
     NSError *err = nil;
     NSArray *contents = [fileMgr contentsOfDirectoryAtPath:docPath error:&err];
@@ -127,8 +130,44 @@ int sdlpal_main(int argc, char **argv)
         if( [fileMgr fileExistsAtPath:placeholderPath] )
             [fileMgr removeItemAtPath:placeholderPath error:&err];
 
-    [self restart];
+    // 单文件 IPA：Documents 里没有配置就放默认配置（中文文本、OGG 音乐、GPU 等）
+    NSString *cfg = [docPath stringByAppendingPathComponent:@"sdlpal.cfg"];
+    NSString *def = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"game/sdlpal.cfg.default"];
+    if (![fileMgr fileExistsAtPath:cfg] && [fileMgr fileExistsAtPath:def])
+        [fileMgr copyItemAtPath:def toPath:cfg error:nil];
+
+    if ([PALInstaller needsInstall]) {
+        [self runInstaller];
+    } else {
+        [self restart];
+    }
     return YES;
+}
+
+- (void)runInstaller {
+    self.isInstalling = YES;
+    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    PALInstallViewController *vc = [PALInstallViewController new];
+    self.window.rootViewController = vc;
+    [self.window makeKeyAndVisible];
+    [UIApplication sharedApplication].idleTimerDisabled = YES;      // 转换中别锁屏
+    __weak typeof(self) ws = self;
+    [PALInstaller installWithProgress:^(double f) { vc.fraction = f; } done:^(BOOL ok, NSString *err) {
+        [UIApplication sharedApplication].idleTimerDisabled = NO;
+        if (ok) {
+            ws.isInstalling = NO;
+            ws.window.hidden = YES;
+            ws.window = nil;
+            [ws restart];
+            return;
+        }
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"资料展开没有完成" message:err
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"重试" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            [ws runInstaller];
+        }]];
+        [vc presentViewController:a animated:YES completion:nil];
+    }];
 }
 - (void)restart {
     PAL_LoadConfig(YES);
@@ -154,7 +193,7 @@ int sdlpal_main(int argc, char **argv)
 #if !TARGET_OS_TV
 - (UIInterfaceOrientationMask)application:(UIApplication *)application supportedInterfaceOrientationsForWindow:(UIWindow *)window {
     // if in game.only support landscape
-    return self.isInGame ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskAll;
+    return (self.isInGame || self.isInstalling) ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskAll;
 }
 #endif
 

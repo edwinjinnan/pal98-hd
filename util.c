@@ -522,6 +522,12 @@ UTIL_OpenFileForMode(
 		return fp;
 	}
 
+	//
+	// 写文件（日志等）放存档目录：游戏目录可能只读（单文件 IPA 的游戏文件在 App 包里，2026-12-12）。
+	// 存档目录默认就是游戏目录的平台上行为不变
+	//
+	if (szMode[0] != 'r' && gConfig.pszSavePath)
+		return UTIL_OpenFileAtPathForMode(gConfig.pszSavePath, lpszFileName, szMode);
 	return UTIL_OpenFileAtPathForMode(gConfig.pszGamePath, lpszFileName, szMode);
 }
 

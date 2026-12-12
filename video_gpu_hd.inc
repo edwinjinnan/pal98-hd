@@ -26,6 +26,33 @@
 //
 
 extern SDL_Surface *STBIMG_Load(const char *file);
+#ifdef PAL_HAS_PLATFORM_IMAGE
+extern SDL_Surface *UTIL_PlatformLoadImage(const char *path);
+#endif
+
+static SDL_Surface *
+HD_ImageLoad(
+   const char *path
+)
+/*++
+  读美术包里的图。单文件 IPA（2026-12-12）里精灵、法线深度等存 WebP：找不到 <名>.png 就读 <名>.webp（系统 ImageIO 解码）。
+--*/
+{
+   SDL_Surface *s = STBIMG_Load(path);
+#ifdef PAL_HAS_PLATFORM_IMAGE
+   if (s == NULL)
+   {
+      size_t n = SDL_strlen(path);
+      if (n > 4 && SDL_strcmp(path + n - 4, ".png") == 0)
+      {
+         char alt[PAL_MAX_PATH];
+         SDL_snprintf(alt, sizeof(alt), "%.*s.webp", (int)(n - 4), path);
+         s = UTIL_PlatformLoadImage(alt);
+      }
+   }
+#endif
+   return s;
+}
 
 #define HD_ATLAS_SIZE   4096
 #define HD_SLOTS        16384
@@ -276,9 +303,14 @@ VIDEO_GPU_HDScanArt(
   列出美术包目录里所有 <16位十六进制>.png，登记进指纹表。
 --*/
 {
-   int    count = 0, i, n = 0;
-   char **files = SDL_GlobDirectory(gHD.szArt, "*.png", 0, &count);
+   int    count = 0, i, n = 0, pass;
+   char **files = NULL;
 
+   for (pass = 0; pass < 2; pass++)          // *.png，再 *.webp（单文件 IPA 的精灵）
+   {
+   SDL_free(files);
+   count = 0;
+   files = SDL_GlobDirectory(gHD.szArt, pass ? "*.webp" : "*.png", 0, &count);
    for (i = 0; files != NULL && i < count; i++)
    {
       const char *name = SDL_strrchr(files[i], '/');
@@ -286,7 +318,7 @@ VIDEO_GPU_HDScanArt(
       char       *end;
 
       name = name ? name + 1 : files[i];
-      if (SDL_strlen(name) != 20)
+      if (SDL_strlen(name) != (pass ? 21u : 20u))
       {
          continue;
       }
@@ -306,6 +338,7 @@ VIDEO_GPU_HDScanArt(
          }
       }
    }
+   }
    SDL_free(files);
    UTIL_LogOutput(LOGLEVEL_WARNING, "[HD] scale %d, %d pictures in %s\n", gHD.iScale, n, gHD.szArt);
 }
@@ -323,6 +356,16 @@ VIDEO_HD_FindDefaultArt(
    char         *pBase = (char *)SDL_GetBasePath();
    SDL_PathInfo  info;
    int           k;
+#ifdef PAL_HD_ART_PREFIX
+   {
+      const char *pInstalled = PAL_HD_ART_PREFIX;      // 单文件 IPA 首次启动转换好的目录（已带 hd2d）
+      if (pInstalled && pInstalled[0] && SDL_GetPathInfo(pInstalled, &info) && info.type == SDL_PATHTYPE_DIRECTORY)
+      {
+         SDL_strlcpy(pszOut, pInstalled, cb);
+         return TRUE;
+      }
+   }
+#endif
    rgBase[0] = PAL_PREFIX;
    rgBase[1] = pBase;
    for (k = 0; k < 2; k++)
@@ -355,7 +398,7 @@ VIDEO_GPU_HDLoadPictureEx(
   读一张高清图（<指纹><后缀>.png），转成 RGBA32 并缩放到 iWidth x iHeight。失败返回 NULL。
 --*/
 {
-   SDL_Surface *pRaw = STBIMG_Load(PAL_va(0, "%s/%016llx%s.png", gHD.szArt, (unsigned long long)key, pszSuffix));
+   SDL_Surface *pRaw = HD_ImageLoad(PAL_va(0, "%s/%016llx%s.png", gHD.szArt, (unsigned long long)key, pszSuffix));
    SDL_Surface *pRGBA;
 
    if (pRaw == NULL)
@@ -397,7 +440,7 @@ VIDEO_GPU_HDLoadSprite(
   按 4 倍图的比例缩放到当前倍数，四周外扩量（当前倍数下的高清像素）写进 *piPadX / *piPadY。
 --*/
 {
-   SDL_Surface *pRaw = STBIMG_Load(PAL_va(0, "%s/%016llx.png", gHD.szArt, (unsigned long long)key));
+   SDL_Surface *pRaw = HD_ImageLoad(PAL_va(0, "%s/%016llx.png", gHD.szArt, (unsigned long long)key));
    SDL_Surface *pRGBA;
    int          s = gHD.iScale, padX = 0, padY = 0, W, H;
 
@@ -551,7 +594,7 @@ VIDEO_HD_BuildPanel(
    int          sx[4] = { 0, C, C + E, C + E + C }, dx[4], dy[4], i, j;
    if (pSrc == NULL)
    {
-      SDL_Surface *pRaw = STBIMG_Load(PAL_va(0, "%s/ui/panel9.png", gHD.szArt));
+      SDL_Surface *pRaw = HD_ImageLoad(PAL_va(0, "%s/ui/panel9.png", gHD.szArt));
       if (pRaw == NULL) return NULL;
       pSrc = SDL_ConvertSurface(pRaw, SDL_PIXELFORMAT_RGBA32);
       SDL_DestroySurface(pRaw);
@@ -819,13 +862,15 @@ VIDEO_GPU_HDMapLoad(
    if (gHDMap.pExistsG != NULL && gHDMap.ppG != NULL)
    {
       int ng = 0;
-      files = SDL_GlobDirectory(PAL_va(0, "%s/map/%04d/g", gHD.szArt, iMap), "*.png", 0, &count);
+      files = SDL_GlobDirectory(PAL_va(0, "%s/map/%04d/g", gHD.szArt, iMap), "*_*.*", 0, &count);
       for (i = 0; files != NULL && i < count; i++)
       {
          const char *name = SDL_strrchr(files[i], '/');
-         int         cx, cy, len = 0;
+         int         cx, cy, len = 0, len2 = 0;
          name = name ? name + 1 : files[i];
-         if (SDL_sscanf(name, "%d_%d.png%n", &cx, &cy, &len) == 2 && len == (int)SDL_strlen(name) &&
+         SDL_sscanf(name, "%d_%d.webp%n", &cx, &cy, &len2);       // 单文件 IPA 的法线深度块是 WebP
+         if ((SDL_sscanf(name, "%d_%d.png%n", &cx, &cy, &len) == 2 && len == (int)SDL_strlen(name) ||
+              len2 == (int)SDL_strlen(name)) &&
              cx >= 0 && cy >= 0 && cx < gHDMap.cols && cy < gHDMap.rows)
          {
             gHDMap.pExistsG[cy * gHDMap.cols + cx] = 1;
@@ -966,12 +1011,12 @@ VIDEO_GPU_HDLoadChunkFile(
    BOOL         fJpg = TRUE;
 
    SDL_snprintf(path, sizeof(path), "%s.jpg", pszBase);
-   pRaw = STBIMG_Load(path);
+   pRaw = HD_ImageLoad(path);
    if (pRaw == NULL)
    {
       fJpg = FALSE;
       SDL_snprintf(path, sizeof(path), "%s.png", pszBase);
-      pRaw = STBIMG_Load(path);
+      pRaw = HD_ImageLoad(path);
    }
    if (pRaw == NULL) return NULL;
    pRGBA = SDL_ConvertSurface(pRaw, SDL_PIXELFORMAT_RGBA32);
@@ -981,7 +1026,7 @@ VIDEO_GPU_HDLoadChunkFile(
    {
       SDL_Surface *pA;
       SDL_snprintf(path, sizeof(path), "%s.a.png", pszBase);
-      pA = STBIMG_Load(path);
+      pA = HD_ImageLoad(path);
       if (pA != NULL)
       {
          SDL_Surface *pA32 = SDL_ConvertSurface(pA, SDL_PIXELFORMAT_RGBA32);
@@ -1327,7 +1372,7 @@ VIDEO_GPU_HDLoadGlyphs(
    {
       return;
    }
-   pRaw = STBIMG_Load(PAL_va(0, "%s/glyphs.png", gHD.szArt));
+   pRaw = HD_ImageLoad(PAL_va(0, "%s/glyphs.png", gHD.szArt));
    if (pRaw == NULL)
    {
       fclose(fp);
@@ -1712,7 +1757,7 @@ VIDEO_HDUI_Init(
    gHDUI.pTex = VIDEO_GPU_CreateTexture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER,
       SCREEN_WIDTH * gHD.iScale, SCREEN_HEIGHT * gHD.iScale);
    fp = fopen(PAL_va(0, "%s/glyphs_ui.tsv", gHD.szArt), "r");
-   pRaw = STBIMG_Load(PAL_va(0, "%s/glyphs_ui.png", gHD.szArt));
+   pRaw = HD_ImageLoad(PAL_va(0, "%s/glyphs_ui.png", gHD.szArt));
    if (fp == NULL || pRaw == NULL || gHDUI.pSurf == NULL || gHDUI.pTex == NULL)
    {
       if (fp) fclose(fp);
@@ -1968,7 +2013,7 @@ VIDEO_HDUI_Picture(
    {
       if (gHDUI.cache[i].key == key) return gHDUI.cache[i].s;
    }
-   pRaw = STBIMG_Load(PAL_va(0, "%s/%016llx.png", gHD.szArt, (unsigned long long)key));
+   pRaw = HD_ImageLoad(PAL_va(0, "%s/%016llx.png", gHD.szArt, (unsigned long long)key));
    if (pRaw == NULL) return NULL;
    if (gHDUI.nCache < 96)
    {
@@ -2026,7 +2071,7 @@ VIDEO_HDUI_ImageFile(
    }
    if (pPic == NULL)
    {
-      SDL_Surface *pRaw = STBIMG_Load(PAL_va(0, "%s/ui/%s", gHD.szArt, pszName));
+      SDL_Surface *pRaw = HD_ImageLoad(PAL_va(0, "%s/ui/%s", gHD.szArt, pszName));
       SDL_Surface *pConv;
       if (pRaw == NULL || gHDUI.nCache >= 96)
       {
@@ -2101,7 +2146,7 @@ VIDEO_HDUI_UIImage(
    int          i;
    for (i = 0; i < n; i++) if (SDL_strcmp(cache[i].name, pszName) == 0) return cache[i].s;
    if (n >= 8) return NULL;
-   pRaw = STBIMG_Load(PAL_va(0, "%s/ui/%s", gHD.szArt, pszName));
+   pRaw = HD_ImageLoad(PAL_va(0, "%s/ui/%s", gHD.szArt, pszName));
    if (pRaw == NULL) return NULL;
    pS = SDL_ConvertSurface(pRaw, SDL_PIXELFORMAT_RGBA32);
    SDL_DestroySurface(pRaw);
@@ -2210,7 +2255,7 @@ VIDEO_HDUI_FaceRLE(
    }
    if (i == nsz)
    {
-      SDL_Surface *r = STBIMG_Load(PAL_va(0, "%s/ui/face/%016llx.png", gHD.szArt, (unsigned long long)key));
+      SDL_Surface *r = HD_ImageLoad(PAL_va(0, "%s/ui/face/%016llx.png", gHD.szArt, (unsigned long long)key));
       if (r != NULL) { fw = r->w; fh = r->h; SDL_DestroySurface(r); }
       if (nsz < 128) { sz[nsz].key = key; sz[nsz].w = fw; sz[nsz].h = fh; nsz++; }
    }

@@ -2034,6 +2034,10 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-Wl,-e,_sdlpal_main",
+					"-framework",
+					CoreMedia,
+					"-framework",
+					ImageIO,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.jhz.pal98hd;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -2083,6 +2087,10 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-Wl,-e,_sdlpal_main",
+					"-framework",
+					CoreMedia,
+					"-framework",
+					ImageIO,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.jhz.pal98hd;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;

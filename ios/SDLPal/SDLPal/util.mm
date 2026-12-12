@@ -45,13 +45,88 @@ UTIL_BasePath(
          free(p);
       }
 #else
-      NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
-      NSString *documentsDirectory = [[paths objectAtIndex:0] stringByAppendingString:@"/"];
-      strcpy(buf, [documentsDirectory UTF8String]);
+      // 单文件 IPA：App 包里带了 game/（原版游戏文件）就从那里读；没有就照旧读 Documents（手动拷数据的老装法）
+      NSString *game = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"game"];
+      if ([[NSFileManager defaultManager] fileExistsAtPath:[game stringByAppendingPathComponent:@"Sss.mkf"]])
+      {
+         strcpy(buf, [[game stringByAppendingString:@"/"] UTF8String]);
+      }
+      else
+      {
+         NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+         NSString *documentsDirectory = [[paths objectAtIndex:0] stringByAppendingString:@"/"];
+         strcpy(buf, [documentsDirectory UTF8String]);
+      }
 #endif
    }
 
    return buf;
+}
+
+extern "C" const char *
+UTIL_HDArtPath(
+   void
+)
+/*++
+  首次启动转换好的美术包目录（PALInstaller 写，完成标记 .installed）。没装好返回空串，引擎再按老位置找。
+--*/
+{
+   static char buf[4096] = "";
+   NSString *dir = [[NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) objectAtIndex:0]
+                    stringByAppendingPathComponent:@"hd2d"];
+   if ([[NSFileManager defaultManager] fileExistsAtPath:[dir stringByAppendingPathComponent:@".installed"]])
+      strcpy(buf, [dir UTF8String]);
+   else
+      buf[0] = '\0';
+   return buf;
+}
+
+#import <ImageIO/ImageIO.h>
+
+extern "C" SDL_Surface *
+UTIL_PlatformLoadImage(
+   const char *path
+)
+/*++
+  用系统 ImageIO 解码（WebP / AVIF / HEIC / JPEG / PNG），返回 RGBA32（非预乘）。失败返回 NULL。
+--*/
+{
+   @autoreleasepool
+   {
+      NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+      CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+      if (src == NULL) return NULL;
+      CGImageRef img = CGImageSourceCreateImageAtIndex(src, 0, NULL);
+      CFRelease(src);
+      if (img == NULL) return NULL;
+      int w = (int)CGImageGetWidth(img), h = (int)CGImageGetHeight(img);
+      SDL_Surface *s = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32);
+      if (s == NULL) { CGImageRelease(img); return NULL; }
+      CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+      CGContextRef ctx = CGBitmapContextCreate(s->pixels, w, h, 8, s->pitch, cs,
+                                               kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+      CGColorSpaceRelease(cs);
+      if (ctx == NULL) { CGImageRelease(img); SDL_DestroySurface(s); return NULL; }
+      CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+      CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), img);
+      CGContextRelease(ctx);
+      CGImageRelease(img);
+      // CoreGraphics 只给预乘透明度：还原成直通（引擎和 stb_image 读 PNG 的结果一致）
+      for (int y = 0; y < h; y++)
+      {
+         Uint8 *p = (Uint8 *)s->pixels + y * s->pitch;
+         for (int x = 0; x < w; x++, p += 4)
+         {
+            if (p[3] != 0 && p[3] != 255)
+            {
+               p[0] = (Uint8)SDL_min(255, (p[0] * 255 + p[3] / 2) / p[3]);
+               p[1] = (Uint8)SDL_min(255, (p[1] * 255 + p[3] / 2) / p[3]);
+               p[2] = (Uint8)SDL_min(255, (p[2] * 255 + p[3] / 2) / p[3]);
+            }
+         }
+      }
+      return s;
+   }
 }
 
 LPCSTR

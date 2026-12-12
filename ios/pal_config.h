@@ -27,6 +27,15 @@
 
 # define PAL_PREFIX            UTIL_BasePath()
 # define PAL_SAVE_PREFIX       UTIL_SavePath()
+// 单文件 IPA（2026-12-12）：游戏文件在 App 包的 game/ 里（只读），配置、存档、日志在 Documents，
+// 首次启动转换好的美术在 Library/Application Support/hd2d（PALInstaller）。精灵等直接读 WebP（系统 ImageIO 解码）
+# define PAL_CONFIG_PREFIX     UTIL_SavePath()
+# define PAL_HD_ART_PREFIX     UTIL_HDArtPath()
+# define PAL_HAS_PLATFORM_IMAGE 1
+#ifdef __cplusplus
+extern "C"
+#endif
+const char *UTIL_HDArtPath(void);
 # define PAL_HAS_TOUCH         1
 # define PAL_DEFAULT_WINDOW_WIDTH   320
 # define PAL_DEFAULT_WINDOW_HEIGHT  200
