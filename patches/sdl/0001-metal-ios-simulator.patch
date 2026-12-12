@@ -1,18 +1,17 @@
 diff --git a/src/gpu/metal/SDL_gpu_metal.m b/src/gpu/metal/SDL_gpu_metal.m
-index 0e3f6ef..1f2fa06 100644
+index c3871964a..a2a11a84e 100644
 --- a/src/gpu/metal/SDL_gpu_metal.m
 +++ b/src/gpu/metal/SDL_gpu_metal.m
-@@ -2395,7 +2395,9 @@ static void METAL_BindGraphicsPipeline(
+@@ -2420,7 +2420,7 @@ static void METAL_BindGraphicsPipeline(
          [metalCommandBuffer->renderEncoder setTriangleFillMode:SDLToMetal_PolygonMode[pipeline->rasterizerState.fill_mode]];
          [metalCommandBuffer->renderEncoder setCullMode:SDLToMetal_CullMode[pipeline->rasterizerState.cull_mode]];
          [metalCommandBuffer->renderEncoder setFrontFacingWinding:SDLToMetal_FrontFace[pipeline->rasterizerState.front_face]];
-+#if !TARGET_OS_SIMULATOR   // pal98-hd：模拟器 Metal 不支持 depth clip（校验直接 abort），2D 游戏不用深度
+-#ifndef SDL_PLATFORM_VISIONOS
++#if !defined(SDL_PLATFORM_VISIONOS) && !TARGET_OS_SIMULATOR   // pal98-hd：模拟器 Metal 不支持 depth clip（校验直接 abort），2D 游戏不用深度
          [metalCommandBuffer->renderEncoder setDepthClipMode:SDLToMetal_DepthClipMode(pipeline->rasterizerState.enable_depth_clip)];
-+#endif
+ #endif
          [metalCommandBuffer->renderEncoder
-             setDepthBias:((rast->enable_depth_bias) ? rast->depth_bias_constant_factor : 0)
-               slopeScale:((rast->enable_depth_bias) ? rast->depth_bias_slope_factor : 0)
-@@ -4486,6 +4488,10 @@ static SDL_GPUDevice *METAL_CreateDevice(bool debugMode, bool preferLowPower, SD
+@@ -4579,6 +4579,10 @@ static SDL_GPUDevice *METAL_CreateDevice(bool debugMode, bool preferLowPower, SD
          if (@available(iOS 13.0, tvOS 13.0, *)) {
              hasHardwareSupport = [device supportsFamily:MTLGPUFamilyApple3];
          }

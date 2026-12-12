@@ -71,6 +71,11 @@ int sdlpal_main(int argc, char **argv)
 /** in settings or in game? */
 @property (nonatomic) BOOL isInGame;
 @property (nonatomic) BOOL isInstalling;
+/** 场景生命周期（2026-12-12，适配 iPhone Duo / 可缩放窗口）：本 App 唯一的窗口场景，所有 UIWindow 都挂在它上面 */
+@property (nonatomic, weak) UIWindowScene *windowScene;
+@property (nonatomic) BOOL started;
+- (void)sceneDidConnect:(UIWindowScene *)scene URLContexts:(NSSet<UIOpenURLContext *> *)contexts;
+- (void)openResourceURL:(NSURL *)url;
 
 @end
 
@@ -131,8 +136,31 @@ int sdlpal_main(int argc, char **argv)
             [fileMgr removeItemAtPath:placeholderPath error:&err];
 
     [self cleanOldDocuments];
-    [self startOrImport];
+    // 导入页 / 进游戏挪到场景连上之后（sceneDidConnect:）：窗口要挂在场景上，场景这时还没有
     return YES;
+}
+
+- (UISceneConfiguration *)application:(UIApplication *)application configurationForConnectingSceneSession:(UISceneSession *)connectingSceneSession options:(UISceneConnectionOptions *)options
+{
+    UISceneConfiguration *config = [[UISceneConfiguration alloc] initWithName:@"Default Configuration" sessionRole:connectingSceneSession.role];
+    config.delegateClass = NSClassFromString(@"SDLPalSceneDelegate");
+    return config;
+}
+
+- (void)sceneDidConnect:(UIWindowScene *)scene URLContexts:(NSSet<UIOpenURLContext *> *)contexts
+{
+    self.windowScene = scene;
+    if (self.started) return;                 // 只有一个场景；游戏已在跑就不重来
+    self.started = YES;
+    NSURL *url = contexts.anyObject.URL;      // 冷启动：在「文件」App 里点资源包、隔空投送打开的
+    if (url) [self openResourceURL:url];
+    else [self startOrImport];
+}
+
+- (UIWindow *)newSceneWindow
+{
+    UIWindow *w = [[UIWindow alloc] initWithWindowScene:self.windowScene];
+    return w;
 }
 
 - (void)cleanOldDocuments {
@@ -183,7 +211,7 @@ int sdlpal_main(int argc, char **argv)
 - (PALInstallViewController *)installScreen {
     self.isInstalling = YES;
     if (![self.window.rootViewController isKindOfClass:[PALInstallViewController class]]) {
-        self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+        self.window = [self newSceneWindow];
         self.window.rootViewController = [PALInstallViewController new];
         [self.window makeKeyAndVisible];
     }
@@ -206,8 +234,8 @@ int sdlpal_main(int argc, char **argv)
     if (urls.firstObject) [self runInstallerWith:urls.firstObject];
 }
 
-- (BOOL)application:(UIApplication *)app openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey, id> *)options {
-    // 「文件」App 里点资源包、隔空投送：在导入页就直接装；游戏中先存进文稿，下次启动时装
+- (void)openResourceURL:(NSURL *)url {
+    // 「文件」App 里点资源包、隔空投送（场景模式下由 SDLPalSceneDelegate 转来）：在导入页就直接装；游戏中先存进文稿，下次启动时装
     if (self.isInGame) {
         BOOL scoped = [url startAccessingSecurityScopedResource];
         NSString *doc = [NSString stringWithUTF8String:UTIL_SavePath()];
@@ -217,10 +245,9 @@ int sdlpal_main(int argc, char **argv)
             [[NSFileManager defaultManager] copyItemAtURL:url toURL:[NSURL fileURLWithPath:dst] error:nil];
         }
         if (scoped) [url stopAccessingSecurityScopedResource];
-        return YES;
+        return;
     }
     [self runInstallerWith:url];
-    return YES;
 }
 
 - (void)runInstallerWith:(NSURL *)url {
@@ -262,7 +289,7 @@ int sdlpal_main(int argc, char **argv)
     if( gConfig.fLaunchSetting ) {
         self.isInGame = NO;
         
-        self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+        self.window = [self newSceneWindow];
         SettingsTableViewController *vc = [[SettingsTableViewController alloc] initWithStyle:UITableViewStyleGrouped];
         self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:vc];
         [self.window makeKeyAndVisible];
@@ -277,6 +304,46 @@ int sdlpal_main(int argc, char **argv)
     return (self.isInGame || self.isInstalling) ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskAll;
 }
 #endif
+
+@end
+
+//
+// 游戏画布按「当前场景」的大小定比例（2026-12-12）：iPhone Duo 上主屏幕是外屏，内屏打开时用它会差 10 像素黑边
+//
+BOOL UTIL_SceneSize(double *pw, double *ph)
+{
+    __block CGSize sz = CGSizeZero;
+    void (^get)(void) = ^{
+        UIWindowScene *scene = ((SDLPalAppDelegate *)[SDLPalAppDelegate sharedAppDelegate]).windowScene;
+        if (scene) sz = scene.coordinateSpace.bounds.size;
+    };
+    if ([NSThread isMainThread]) get(); else dispatch_sync(dispatch_get_main_queue(), get);
+    if (sz.width <= 0 || sz.height <= 0) return NO;
+    *pw = sz.width; *ph = sz.height;
+    return YES;
+}
+
+//
+// 场景代理：系统按 Info.plist 的 UIApplicationSceneManifest 建它。只把场景交给 App 代理，界面逻辑都还在 App 代理里。
+// iPhone Duo 折叠 / 展开、iPad 调窗口大小时场景尺寸会变：游戏窗口由 SDL 跟着场景缩放，导入页用自动布局，都不用这里管。
+//
+@interface SDLPalSceneDelegate : UIResponder <UIWindowSceneDelegate>
+@property (nonatomic, strong) UIWindow *window;
+@end
+
+@implementation SDLPalSceneDelegate
+
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)connectionOptions
+{
+    if (![scene isKindOfClass:[UIWindowScene class]]) return;
+    [(SDLPalAppDelegate *)[SDLPalAppDelegate sharedAppDelegate] sceneDidConnect:(UIWindowScene *)scene URLContexts:connectionOptions.URLContexts];
+}
+
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts
+{
+    NSURL *url = URLContexts.anyObject.URL;
+    if (url) [(SDLPalAppDelegate *)[SDLPalAppDelegate sharedAppDelegate] openResourceURL:url];
+}
 
 @end
 

@@ -208,6 +208,16 @@ VIDEO_ChooseCanvas(
    }
 #endif
 
+#if defined(SDL_PLATFORM_IOS)
+   {
+      //
+      // iOS 场景模式（2026-12-12）：按游戏所在场景的大小定比例。iPhone Duo 的「主屏幕」是外屏，内屏打开时用它算会差出黑边
+      //
+      extern BOOL UTIL_SceneSize(double *pw, double *ph);
+      double scw, sch;
+      if (pszAspect == NULL && UTIL_SceneSize(&scw, &sch)) { sw = scw; sh = sch; }
+   }
+#endif
 #if defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_ANDROID)
    //
    // 手机 / 平板只横屏玩：启动时系统可能还报竖屏尺寸（iPhone 390x844），按横屏算画布

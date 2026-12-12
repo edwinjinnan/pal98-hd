@@ -173,10 +173,10 @@ UTIL_GetScreenSize(
                    DWORD *pdwScreenHeight
                    )
 {
-    CGRect bounds = [[UIScreen mainScreen] nativeBounds];
-    if (*pdwScreenWidth) *pdwScreenWidth = bounds.size.width;
-    if (*pdwScreenHeight) *pdwScreenHeight = bounds.size.height;
-    return (pdwScreenWidth && pdwScreenHeight && *pdwScreenWidth && *pdwScreenHeight);
+    // 场景模式（2026-12-12）：游戏窗口总是铺满所在场景，大小随 iPhone Duo 折叠 / iPad 调窗口而变，没有固定的「屏幕大小」。
+    // 不再读主屏幕：返回 FALSE，配置用默认窗口尺寸；SDL 在 iOS 上照样按场景大小建全屏窗口，画布按显示器比例定（video.c）
+    (void)pdwScreenWidth; (void)pdwScreenHeight;
+    return FALSE;
 }
 
 BOOL
