@@ -348,9 +348,11 @@ static int PALConvertVideo(NSString *src, NSString *dir, int expect, void (^tick
         if (scoped) [url stopAccessingSecurityScopedResource];
         if (ok) {
             [ver writeToFile:[outDir stringByAppendingPathComponent:@".installed"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
-            // 包在本 App 文稿 / 收件箱里（拖进来、隔空投送来的）：装完删掉，省 1.9G；「文件」App 里别处的包不动
-            NSString *doc = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
-            if ([url.path hasPrefix:doc] || [url.path containsString:@"/Inbox/"]) [fm removeItemAtURL:url error:nil];
+            // 包在本 App 自己的目录里（拖进文稿的、选择器复制进来的、隔空投送 / 「文件」App 打开时系统复制进来的）：
+            // 装完删掉，省 1.9G。「文件」App 里别处的原件不动（2026-12-12 改成复制模式后，副本落在 tmp/…-Inbox，原来的判断漏了它）
+            NSString *home = [[NSHomeDirectory() stringByResolvingSymlinksInPath] stringByAppendingString:@"/"];
+            NSString *path = [url.path stringByResolvingSymlinksInPath];
+            if ([path hasPrefix:home]) [fm removeItemAtURL:url error:nil];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             progress(1.0);
@@ -543,7 +545,7 @@ static NSArray<NSString *> *PALTips(void)
     self.onPick = onPick;
     self.track.hidden = self.glow.hidden = YES;
     self.label.text = message;
-    self.tip.text = @"也可以在「文件」App 里点资源包，或用隔空投送发到本机";
+    self.tip.text = @"选中后要先复制进来，1.9G 需要等一会儿；也可以在「文件」App 里点资源包，或用隔空投送发到本机";
     [self.tipTimer invalidate];
     if (!self.pickButton) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];

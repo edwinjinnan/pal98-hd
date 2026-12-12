@@ -34,6 +34,7 @@
 
 #include "palcfg.h"
 #include "util.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include "PALInstaller.inc"
 
 static int forward_argc;
@@ -222,8 +223,12 @@ int sdlpal_main(int argc, char **argv)
     PALInstallViewController *vc = [self installScreen];
     __weak typeof(self) ws = self;
     [vc showImport:message onPick:^{
-        UIDocumentPickerViewController *pk = [[UIDocumentPickerViewController alloc]
-            initWithDocumentTypes:@[@"com.jhz.pal98hd.pak", @"public.zip-archive", @"public.data"] inMode:UIDocumentPickerModeOpen];
+        // 复制进 App 再交给我们（asCopy:YES）：自签安装的 App 用「原地打开」模式，点了文件没反应
+        // （2026-12-12 网友反馈，参考 github.com/huami1314/FileImportFix）。代价是 1.9G 要先复制一份，导入完删掉
+        NSMutableArray<UTType *> *types = [NSMutableArray arrayWithObjects:UTTypeZIP, UTTypeData, nil];
+        UTType *pak = [UTType typeWithIdentifier:@"com.jhz.pal98hd.pak"];
+        if (pak) [types insertObject:pak atIndex:0];
+        UIDocumentPickerViewController *pk = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
         pk.delegate = (id<UIDocumentPickerDelegate>)ws;
         pk.allowsMultipleSelection = NO;
         [ws.window.rootViewController presentViewController:pk animated:YES completion:nil];
@@ -242,7 +247,12 @@ int sdlpal_main(int argc, char **argv)
         NSString *dst = [doc stringByAppendingPathComponent:url.lastPathComponent];
         if (![url.path hasPrefix:doc]) {
             [[NSFileManager defaultManager] removeItemAtPath:dst error:nil];
-            [[NSFileManager defaultManager] copyItemAtURL:url toURL:[NSURL fileURLWithPath:dst] error:nil];
+            // 系统已经复制进本 App 目录的（关了原地打开后都是这样）直接挪过去，不再复制第二份 1.9G
+            NSString *home = [[NSHomeDirectory() stringByResolvingSymlinksInPath] stringByAppendingString:@"/"];
+            if ([[url.path stringByResolvingSymlinksInPath] hasPrefix:home])
+                [[NSFileManager defaultManager] moveItemAtURL:url toURL:[NSURL fileURLWithPath:dst] error:nil];
+            else
+                [[NSFileManager defaultManager] copyItemAtURL:url toURL:[NSURL fileURLWithPath:dst] error:nil];
         }
         if (scoped) [url stopAccessingSecurityScopedResource];
         return;

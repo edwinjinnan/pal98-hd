@@ -2038,6 +2038,8 @@
 					CoreMedia,
 					"-framework",
 					ImageIO,
+					"-framework",
+					UniformTypeIdentifiers,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.jhz.pal98hd;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -2091,6 +2093,8 @@
 					CoreMedia,
 					"-framework",
 					ImageIO,
+					"-framework",
+					UniformTypeIdentifiers,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.jhz.pal98hd;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
