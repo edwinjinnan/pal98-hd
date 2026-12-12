@@ -288,6 +288,21 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         mSingleton = this;
         mAppContext = getApplicationContext();
+        String root = getIntent().getStringExtra("root");
+        if (root != null)
+            getSharedPreferences("pal98hd", 0).edit().putString("root", root).apply();
+        // 调试：--es env "SDLPAL_AUTO_BATTLE=45000:13:12;..." 设环境变量（引擎的自动测试开关，同 Mac 版 tools/run.sh）
+        String env = getIntent().getStringExtra("env");
+        if (env != null) {
+            for (String kv : env.split(";")) {
+                int i = kv.indexOf('=');
+                try {
+                    if (i > 0) android.system.Os.setenv(kv.substring(0, i), kv.substring(i + 1), true);
+                } catch (Exception e) {
+                    Log.w(TAG, "setenv " + kv + ": " + e);
+                }
+            }
+        }
         permissionRequestLauncher = registerForActivityResult(
         new ActivityResultContracts.StartActivityForResult(),
         new ActivityResultCallback<ActivityResult>() {
@@ -307,57 +322,59 @@ public class MainActivity extends AppCompatActivity {
     public void onStart() {
         super.onStart();
         cachePath = mAppContext.getCacheDir().getPath();
-        loadPersistedUriFromCache();
         setAppPaths();
-
-        if (!blocked)
-            StartGame();
-    }
-
-    private static void setAppPaths() {
-        String dataPath = mAppContext.getFilesDir().getPath();
-        String sdlpalPath = basePath;
-
-        if (SettingsActivity.loadConfigFile()) {
-            String gamePath =  SettingsActivity.getConfigString(SettingsActivity.GamePath, true);
-            if (gamePath != null && !gamePath.isEmpty())
-                sdlpalPath = gamePath;
+        // 高清重制：资源包里的地图 AVIF、过场 mp4 首次启动转成 JPEG，转好才进游戏
+        if (InstallActivity.needsInstall(resourceRoot(mAppContext))) {
+            Intent intent = new Intent(this, InstallActivity.class);
+            intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            startActivity(intent);
+            finish();
+            return;
         }
-        SetAppPath(sdlpalPath, dataPath, cachePath);
+        StartGame();
     }
 
-    // After its process died, the system brings back PalActivity by itself, and this
-    // activity does not run first then. The game cannot find its files without the paths.
-    // Returns false when they cannot be restored, for instance when the cache was cleared,
-    // and this activity has to ask for the game folder again.
+    public static native void setHDArtPath(String path);
+
+    // 高清重制：资源根目录，下面是 game/（原版游戏文件）和 hd2d_pack/（美术包）。
+    // 默认 App 私有外部目录（adb push 进去）；以后资源包和 APK 分开分发时，改这里的配置即可：
+    // adb shell am start -n com.sdlpal.sdlpal/.MainActivity --es root <目录>  （记住，下次照用；传空串恢复默认）
+    public static String resourceRoot(Context context) {
+        String r = context.getSharedPreferences("pal98hd", 0).getString("root", "");
+        return r.isEmpty() ? context.getExternalFilesDir(null).getPath() : r;
+    }
+
+    // 存档、配置：<私有外部目录>/save/
+    private static void setAppPaths() {
+        String root = resourceRoot(mAppContext);
+        File save = new File(mAppContext.getExternalFilesDir(null), "save");
+        save.mkdirs();
+        File cfg = new File(save, "sdlpal.cfg"), def = new File(root, "game/sdlpal.cfg.default");
+        if (!cfg.exists() && def.exists()) {
+            try (InputStream in = new FileInputStream(def); OutputStream out = new FileOutputStream(cfg)) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            } catch (IOException e) {
+                Log.w(TAG, "copy sdlpal.cfg.default: " + e);
+            }
+        }
+        SetAppPath(root + "/game", save.getPath(), cachePath);
+        setHDArtPath(InstallActivity.installedArt(root));
+    }
+
     public static boolean restoreAppPaths(Context context) {
-        if (mAppContext != null)
-            return true;
-        mAppContext = context.getApplicationContext();
-        cachePath = mAppContext.getCacheDir().getPath();
-        try {
-            readPersistedUriFromCache();
-        } catch (Exception e) {
-            Log.w(TAG, "Exception: restoreAppPaths:" + e.toString());
-            mAppContext = null;
-            return false;
+        if (mAppContext == null) {
+            mAppContext = context.getApplicationContext();
+            cachePath = mAppContext.getCacheDir().getPath();
         }
         setAppPaths();
         return true;
     }
 
     public void StartGame() {
-        File runningFile = new File(cachePath + "/running");
-        crashed = runningFile.exists();
-
-        Intent intent;
-        if (SettingsActivity.loadConfigFile() || crashed) {
-            runningFile.delete();
-
-            intent = new Intent(this, SettingsActivity.class);
-        } else {
-            intent = new Intent(this, PalActivity.class);
-        }
+        new File(cachePath + "/running").delete();
+        Intent intent = new Intent(this, PalActivity.class);   // 高清重制：不进原版设置页，直接开游戏
         intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
         startActivity(intent);
         finish();

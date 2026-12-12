@@ -43,7 +43,7 @@
 
 #include <fcntl.h>
 
-static std::string g_basepath, g_configpath, g_cachepath, g_midipath;
+static std::string g_basepath, g_configpath, g_cachepath, g_midipath, g_hdartpath;
 static int g_screenWidth = 640, g_screenHeight = 400;
 const char* midiInterFile;
 
@@ -95,6 +95,47 @@ JNIEXPORT void JNICALL Java_com_sdlpal_sdlpal_MainActivity_setAppPath(JNIEnv *en
     if (*g_cachepath.rbegin() != '/') g_cachepath.append("/");
     g_midipath = g_cachepath + "intermediates.mid";
     midiInterFile = g_midipath.c_str();
+}
+
+// 高清重制：首次启动转换好的美术包目录（Java 侧确认 .installed 后传进来；没装好是空串）
+EXTERN_C_LINKAGE
+JNIEXPORT void JNICALL Java_com_sdlpal_sdlpal_MainActivity_setHDArtPath(JNIEnv *env, jclass cls, jstring path)
+{
+    g_hdartpath = jstring_to_utf8(env, path);
+}
+
+EXTERN_C_LINKAGE const char *UTIL_HDArtPath(void)
+{
+    return g_hdartpath.c_str();
+}
+
+#include <android/imagedecoder.h>
+
+EXTERN_C_LINKAGE SDL_Surface *
+UTIL_PlatformLoadImage(
+   const char *path
+)
+/*++
+  用系统 AImageDecoder 解码（WebP / AVIF / JPEG / PNG），返回 RGBA32（非预乘）。失败返回 NULL。
+--*/
+{
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return NULL;
+    AImageDecoder *dec = NULL;
+    if (AImageDecoder_createFromFd(fd, &dec) != ANDROID_IMAGE_DECODER_SUCCESS) { close(fd); return NULL; }
+    AImageDecoder_setAndroidBitmapFormat(dec, ANDROID_BITMAP_FORMAT_RGBA_8888);
+    AImageDecoder_setUnpremultipliedRequired(dec, true);
+    const AImageDecoderHeaderInfo *info = AImageDecoder_getHeaderInfo(dec);
+    int w = AImageDecoderHeaderInfo_getWidth(info), h = AImageDecoderHeaderInfo_getHeight(info);
+    SDL_Surface *s = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32);
+    if (s != NULL && AImageDecoder_decodeImage(dec, s->pixels, s->pitch, (size_t)s->pitch * h) != ANDROID_IMAGE_DECODER_SUCCESS)
+    {
+        SDL_DestroySurface(s);
+        s = NULL;
+    }
+    AImageDecoder_delete(dec);
+    close(fd);
+    return s;
 }
 
 /*
@@ -380,9 +421,24 @@ UTIL_Platform_Quit(
     unlink((g_cachepath + "running").c_str());
 }
 
+// 编译参数把 fopen / access 换成了 SAF_ 版本（连系统头文件里的声明也换了），这里用底层调用直接开
+static FILE *direct_fopen(const char *path, const char *mode)
+{
+    bool plus = strchr(mode, '+') != NULL;
+    int flags = mode[0] == 'r' ? (plus ? O_RDWR : O_RDONLY)
+              : mode[0] == 'w' ? ((plus ? O_RDWR : O_WRONLY) | O_CREAT | O_TRUNC)
+              : ((plus ? O_RDWR : O_WRONLY) | O_CREAT | O_APPEND);
+    int fd = open(path, flags | O_CLOEXEC, 0644);
+    if (fd < 0) return NULL;
+    FILE *fp = fdopen(fd, mode);
+    if (fp == NULL) close(fd);
+    return fp;
+}
+
 EXTERN_C_LINKAGE
 int SAF_access(const char *path, int mode)
 {
+    if (faccessat(AT_FDCWD, path, mode, 0) == 0) return 0;   // 高清重制：资源在 App 自己的外部私有目录，直接能读，不走 SAF
     if( strncmp(path, "/data", 5) == 0 ) {
         struct stat   buffer;   
         return stat(path, &buffer);
@@ -400,6 +456,8 @@ int SAF_access(const char *path, int mode)
 EXTERN_C_LINKAGE
 FILE *SAF_fopen(const char *path, const char *mode)
 {
+    FILE *direct = direct_fopen(path, mode);         // 高清重制：自己的目录直接打开
+    if (direct != NULL || g_basepath.compare(0, 9, "/storage/") != 0 || strstr(g_basepath.c_str(), "/Android/data/") != NULL) return direct;
     JNIEnv* env = getJNIEnv();
     jclass clazz = env->FindClass("com/sdlpal/sdlpal/MainActivity");
     jmethodID mid = env->GetStaticMethodID(clazz, "SAF_fopen", "(Ljava/lang/String;Ljava/lang/String;)I");

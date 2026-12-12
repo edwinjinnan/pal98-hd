@@ -26,13 +26,19 @@
 # define PAL_CONFIG_H
 
 # define PAL_PREFIX            UTIL_BasePath()
-# define PAL_SAVE_PREFIX       UTIL_BasePath()
-# define PAL_CONFIG_PREFIX     UTIL_BasePath()
+# define PAL_SAVE_PREFIX       UTIL_ConfigPath()   // 高清重制：存档、配置放 <外部私有目录>/save/，游戏文件目录可以只读
+# define PAL_CONFIG_PREFIX     UTIL_ConfigPath()
+# define PAL_HD_ART_PREFIX     UTIL_HDArtPath()    // 首次启动转换好的美术包（<资源根>/hd2d_pack），没装好是空串
+# define PAL_HAS_PLATFORM_IMAGE 1                  // WebP 走系统 AImageDecoder（android_jni.cpp）
+#ifdef __cplusplus
+extern "C"
+#endif
+const char *UTIL_HDArtPath(void);
 # define PAL_HAS_TOUCH         1
 # define PAL_DEFAULT_WINDOW_WIDTH   320
 # define PAL_DEFAULT_WINDOW_HEIGHT  200
-# define PAL_DEFAULT_TEXTURE_WIDTH   960
-# define PAL_DEFAULT_TEXTURE_HEIGHT  720
+# define PAL_DEFAULT_TEXTURE_WIDTH   1280
+# define PAL_DEFAULT_TEXTURE_HEIGHT  800
 
 # if SDL_VERSION_ATLEAST(2,0,0)
 #  define PAL_VIDEO_INIT_FLAGS  (SDL_WINDOW_SHOWN | SDL_WINDOW_FULLSCREEN)
