@@ -45,8 +45,12 @@ UTIL_BasePath(
          free(p);
       }
 #else
-      // 单文件 IPA：App 包里带了 game/（原版游戏文件）就从那里读；没有就照旧读 Documents（手动拷数据的老装法）
-      NSString *game = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"game"];
+      // 游戏文件：资源包导入后在 Application Support/game（2026-12-12 App 与资源包分开）；
+      // 其次 App 包里的 game/（单文件 IPA 时期）；都没有就照旧读 Documents（手动拷数据的老装法）
+      NSString *game = [[NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) objectAtIndex:0]
+                        stringByAppendingPathComponent:@"game"];
+      if (![[NSFileManager defaultManager] fileExistsAtPath:[game stringByAppendingPathComponent:@"Sss.mkf"]])
+         game = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"game"];
       if ([[NSFileManager defaultManager] fileExistsAtPath:[game stringByAppendingPathComponent:@"Sss.mkf"]])
       {
          strcpy(buf, [[game stringByAppendingString:@"/"] UTF8String]);

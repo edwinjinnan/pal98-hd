@@ -13,36 +13,136 @@
 #import <AVFoundation/AVFoundation.h>
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
-#include <sys/clonefile.h>
 
 typedef void (^PALProgress)(double fraction);
 
+//
+// 资源包读取：.pal98pak = 不压缩的 zip（tools/make_pack.py），整个文件映射进内存，按中央目录记下每个条目的偏移，
+// 直接取字节（不解压、不用第三方库）。支持 zip64（条目数超 65535）。
+//
+@interface PALPak : NSObject
+@property (nonatomic, strong) NSData *data;
+@property (nonatomic, strong) NSDictionary<NSString *, NSValue *> *entries;   // 名 → NSRange
++ (instancetype)openURL:(NSURL *)url;
+- (NSData *)dataFor:(NSString *)name;
+- (NSDictionary *)json:(NSString *)name;
+@end
+
+@implementation PALPak
+static uint16_t PALRd16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
+static uint32_t PALRd32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+static uint64_t PALRd64(const uint8_t *p) { return (uint64_t)PALRd32(p) | (uint64_t)PALRd32(p + 4) << 32; }
+
++ (instancetype)openURL:(NSURL *)url
+{
+    NSData *d = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedAlways error:nil];
+    if (d.length < 22) return nil;
+    const uint8_t *b = d.bytes;
+    NSUInteger n = d.length;
+    long eocd = -1;
+    for (long i = (long)n - 22; i >= 0 && i >= (long)n - 22 - 65535; i--)
+        if (PALRd32(b + i) == 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) return nil;
+    uint64_t count = PALRd16(b + eocd + 10), cdOff = PALRd32(b + eocd + 16);
+    if ((count == 0xFFFF || cdOff == 0xFFFFFFFF) && eocd >= 20 && PALRd32(b + eocd - 20) == 0x07064b50) {
+        uint64_t z64 = PALRd64(b + eocd - 20 + 8);
+        if (z64 + 56 <= n && PALRd32(b + z64) == 0x06064b50) { count = PALRd64(b + z64 + 32); cdOff = PALRd64(b + z64 + 48); }
+    }
+    NSMutableDictionary *ent = [NSMutableDictionary dictionaryWithCapacity:(NSUInteger)count];
+    uint64_t p = cdOff;
+    for (uint64_t k = 0; k < count && p + 46 <= n && PALRd32(b + p) == 0x02014b50; k++) {
+        uint16_t method = PALRd16(b + p + 10), nl = PALRd16(b + p + 28), xl = PALRd16(b + p + 30), cl = PALRd16(b + p + 32);
+        uint64_t csize = PALRd32(b + p + 20), usize = PALRd32(b + p + 24), lho = PALRd32(b + p + 42);
+        const uint8_t *x = b + p + 46 + nl, *xe = x + xl;
+        while (x + 4 <= xe) {                                   // zip64 扩展字段：按 原长 / 压缩长 / 偏移 的顺序补满 0xFFFFFFFF 的那几项
+            uint16_t id = PALRd16(x), sz = PALRd16(x + 2);
+            if (id == 0x0001) {
+                const uint8_t *q = x + 4;
+                if (usize == 0xFFFFFFFF) { usize = PALRd64(q); q += 8; }
+                if (csize == 0xFFFFFFFF) { csize = PALRd64(q); q += 8; }
+                if (lho == 0xFFFFFFFF) { lho = PALRd64(q); }
+            }
+            x += 4 + sz;
+        }
+        NSString *name = [[NSString alloc] initWithBytes:b + p + 46 length:nl encoding:NSUTF8StringEncoding];
+        if (method == 0 && name && lho + 30 <= n && PALRd32(b + lho) == 0x04034b50) {
+            uint64_t start = lho + 30 + PALRd16(b + lho + 26) + PALRd16(b + lho + 28);
+            if (start + csize <= n) ent[name] = [NSValue valueWithRange:NSMakeRange((NSUInteger)start, (NSUInteger)csize)];
+        }
+        p += 46 + nl + xl + cl;
+    }
+    PALPak *pk = [PALPak new];
+    pk.data = d;
+    pk.entries = ent;
+    return ent[@"pal98pak.json"] ? pk : nil;
+}
+
+- (NSData *)dataFor:(NSString *)name
+{
+    NSValue *v = self.entries[name];
+    if (!v) return nil;
+    NSRange r = v.rangeValue;                                    // 不拷贝：指向映射内存（PALPak 活着就有效）
+    return [NSData dataWithBytesNoCopy:(void *)((const uint8_t *)self.data.bytes + r.location) length:r.length freeWhenDone:NO];
+}
+
+- (NSDictionary *)json:(NSString *)name
+{
+    NSData *d = [self dataFor:name];
+    return d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+}
+@end
+
 @interface PALInstaller : NSObject
-+ (BOOL)needsInstall;
-+ (void)installWithProgress:(PALProgress)progress done:(void (^)(BOOL ok, NSString *err))done;
++ (NSString *)gameDir;
++ (NSString *)installedVersion;
++ (BOOL)isInstalled;
++ (NSURL *)pendingPack;
++ (NSString *)versionOfPack:(NSURL *)url;
++ (void)installFromPack:(NSURL *)url progress:(PALProgress)progress done:(void (^)(BOOL ok, NSString *err))done;
 @end
 
 @implementation PALInstaller
 
-+ (NSString *)packDir { return [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"hd2d_pack"]; }
-+ (NSString *)outDir
++ (NSString *)supportDir
 {
-    return [[NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) firstObject]
-            stringByAppendingPathComponent:@"hd2d"];
+    return [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) firstObject];
 }
-+ (NSDictionary *)manifest
++ (NSString *)outDir { return [[self supportDir] stringByAppendingPathComponent:@"hd2d"]; }
++ (NSString *)gameDir { return [[self supportDir] stringByAppendingPathComponent:@"game"]; }
++ (NSString *)installedVersion
 {
-    NSData *d = [NSData dataWithContentsOfFile:[[self packDir] stringByAppendingPathComponent:@"manifest.json"]];
-    return d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+    return [NSString stringWithContentsOfFile:[[self outDir] stringByAppendingPathComponent:@".installed"]
+                                     encoding:NSUTF8StringEncoding error:nil];
+}
++ (BOOL)isInstalled
+{
+    return [self installedVersion].length > 0 &&
+           [[NSFileManager defaultManager] fileExistsAtPath:[[self gameDir] stringByAppendingPathComponent:@"Sss.mkf"]];
 }
 
-+ (BOOL)needsInstall
++ (NSURL *)pendingPack
+/*++
+  「文件」App 拖进本 App 文稿、隔空投送（落在 Documents/Inbox）的资源包：取最新的一个。
+--*/
 {
-    NSDictionary *m = [self manifest];
-    if (m == nil) return NO;                       // 老装法（没带资料包）：照旧读 Documents
-    NSString *v = [NSString stringWithContentsOfFile:[[self outDir] stringByAppendingPathComponent:@".installed"]
-                                            encoding:NSUTF8StringEncoding error:nil];
-    return ![v isEqualToString:m[@"version"]];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *doc = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    NSURL *best = nil;
+    NSDate *bestDate = nil;
+    for (NSString *dir in @[doc, [doc stringByAppendingPathComponent:@"Inbox"]]) {
+        for (NSString *f in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+            if (![[f.pathExtension lowercaseString] isEqualToString:@"pal98pak"]) continue;
+            NSString *p = [dir stringByAppendingPathComponent:f];
+            NSDate *m = [fm attributesOfItemAtPath:p error:nil][NSFileModificationDate];
+            if (!bestDate || [m compare:bestDate] == NSOrderedDescending) { best = [NSURL fileURLWithPath:p]; bestDate = m; }
+        }
+    }
+    return best;
+}
+
++ (NSString *)versionOfPack:(NSURL *)url
+{
+    return [[PALPak openURL:url] json:@"pal98pak.json"][@"version"];
 }
 
 static BOOL PALWriteJPEG(CGImageRef img, NSString *dst)
@@ -57,10 +157,10 @@ static BOOL PALWriteJPEG(CGImageRef img, NSString *dst)
     return ok && rename(tmp.fileSystemRepresentation, dst.fileSystemRepresentation) == 0;
 }
 
-static BOOL PALConvertImage(NSString *src, NSString *dst)
+static BOOL PALConvertImage(NSData *src, NSString *dst)
 {
     @autoreleasepool {
-        CGImageSourceRef s = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:src], NULL);
+        CGImageSourceRef s = src ? CGImageSourceCreateWithData((__bridge CFDataRef)src, NULL) : NULL;
         if (!s) return NO;
         CGImageRef img = CGImageSourceCreateImageAtIndex(s, 0, NULL);
         CFRelease(s);
@@ -121,13 +221,20 @@ static int PALConvertVideo(NSString *src, NSString *dir, int expect, void (^tick
     return n;
 }
 
-+ (void)installWithProgress:(PALProgress)progress done:(void (^)(BOOL, NSString *))done
++ (void)installFromPack:(NSURL *)url progress:(PALProgress)progress done:(void (^)(BOOL, NSString *))done
 {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSFileManager *fm = [NSFileManager defaultManager];
-        NSString *pack = [self packDir], *outDir = [self outDir];
-        NSDictionary *man = [self manifest];
+        NSString *outDir = [self outDir], *gameDir = [self gameDir];
+        BOOL scoped = [url startAccessingSecurityScopedResource];   // 「文件」App 里原地打开的包要申请访问
+        PALPak *pak = [PALPak openURL:url];
+        NSDictionary *man = [pak json:@"hd2d_pack/manifest.json"];
         NSString *ver = man[@"version"];
+        if (!pak || !ver) {
+            if (scoped) [url stopAccessingSecurityScopedResource];
+            dispatch_async(dispatch_get_main_queue(), ^{ done(NO, @"这个文件不是仙剑98高清资源包，或者文件不完整"); });
+            return;
+        }
         NSString *ing = [outDir stringByAppendingPathComponent:@".installing"];
         NSString *was = [NSString stringWithContentsOfFile:ing encoding:NSUTF8StringEncoding error:nil];
         if (![was isEqualToString:ver] && [fm fileExistsAtPath:outDir]) {
@@ -157,9 +264,14 @@ static int PALConvertVideo(NSString *src, NSString *dir, int expect, void (^tick
         NSArray<NSString *> *images = man[@"images"] ?: @[], *videos = man[@"video_files"] ?: @[], *plain = man[@"plain"] ?: @[];
         for (NSString *d in man[@"dirs"])
             [fm createDirectoryAtPath:[outDir stringByAppendingPathComponent:d] withIntermediateDirectories:YES attributes:nil error:nil];
+        // 原版游戏文件：game/… → Application Support/game（不进 iCloud 备份）
+        NSMutableArray<NSString *> *gameFiles = [NSMutableArray array];
+        for (NSString *k in pak.entries) if ([k hasPrefix:@"game/"] && ![k hasSuffix:@"/"]) [gameFiles addObject:k];
+        [fm createDirectoryAtPath:gameDir withIntermediateDirectories:YES attributes:nil error:nil];
+        [[NSURL fileURLWithPath:gameDir] setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
         __block long total = 0;
         for (NSString *v in videos) total += [man[@"videos"][[v stringByDeletingLastPathComponent]] intValue];
-        total += images.count + plain.count / 5 + 1;
+        total += images.count + plain.count / 5 + gameFiles.count + 1;
         __block long doneUnits = 0;
         __block CFAbsoluteTime lastReport = 0;
         NSLock *lock = [NSLock new];
@@ -185,19 +297,37 @@ static int PALConvertVideo(NSString *src, NSString *dir, int expect, void (^tick
                 int expect = [man[@"videos"][seg] intValue];
                 NSString *dir = [outDir stringByAppendingPathComponent:seg];
                 if (![fm fileExistsAtPath:[dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%04d.jpg", expect - 1]]]) {
-                    if (PALConvertVideo([pack stringByAppendingPathComponent:v], dir, expect, ^{ add(1); }) != expect) {
+                    // 视频解码要文件：先把这段 mp4 写到临时目录
+                    NSString *tmpv = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                                      [[seg stringByReplacingOccurrencesOfString:@"/" withString:@"_"] stringByAppendingString:@".mp4"]];
+                    BOOL w = [[pak dataFor:[@"hd2d_pack/" stringByAppendingString:v]] writeToFile:tmpv atomically:NO];
+                    if (!w || PALConvertVideo(tmpv, dir, expect, ^{ add(1); }) != expect) {
                         [lock lock]; failed++; [lock unlock];
                     }
+                    [fm removeItemAtPath:tmpv error:nil];
                 } else add(expect);
                 dispatch_semaphore_signal(sem);
             });
         }
-        // 原样文件：克隆（不占空间），失败复制；多核并行（5 万多个小文件，顺序做要好几分钟）
+        // 原样文件（精灵、法线深度、界面、灯光…）和原版游戏文件：从包里直接写出；已有且大小一样就跳过（中断后续做）
+        BOOL (^put)(NSString *, NSString *) = ^BOOL(NSString *entry, NSString *d) {
+            NSData *data = [pak dataFor:entry];
+            if (!data) return NO;
+            NSNumber *have = [fm attributesOfItemAtPath:d error:nil][NSFileSize];
+            if (have && have.unsignedLongLongValue == data.length) return YES;
+            return [data writeToFile:d atomically:YES];
+        };
+        dispatch_apply(gameFiles.count, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
+            @autoreleasepool {
+                NSString *d = [gameDir stringByAppendingPathComponent:[gameFiles[i] substringFromIndex:5]];
+                [[NSFileManager new] createDirectoryAtPath:[d stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:nil];
+                if (!put(gameFiles[i], d)) { [lock lock]; failed++; [lock unlock]; }
+                add(1);
+            }
+        });
         dispatch_apply(plain.count, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
             @autoreleasepool {
-                NSString *s = [pack stringByAppendingPathComponent:plain[i]], *d = [outDir stringByAppendingPathComponent:plain[i]];
-                if (clonefile(s.fileSystemRepresentation, d.fileSystemRepresentation, 0) != 0 && errno != EEXIST &&
-                    ![fm copyItemAtPath:s toPath:d error:nil]) {
+                if (!put([@"hd2d_pack/" stringByAppendingString:plain[i]], [outDir stringByAppendingPathComponent:plain[i]])) {
                     [lock lock]; failed++; [lock unlock];
                 }
                 if (i % 5 == 4) add(1);
@@ -207,7 +337,7 @@ static int PALConvertVideo(NSString *src, NSString *dir, int expect, void (^tick
         dispatch_apply(images.count, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
             NSString *r = images[i];
             NSString *d = [[outDir stringByAppendingPathComponent:[r stringByDeletingPathExtension]] stringByAppendingPathExtension:@"jpg"];
-            if (![fm fileExistsAtPath:d] && !PALConvertImage([pack stringByAppendingPathComponent:r], d)) {
+            if (![fm fileExistsAtPath:d] && !PALConvertImage([pak dataFor:[@"hd2d_pack/" stringByAppendingString:r]], d)) {
                 [lock lock]; failed++; [lock unlock];
             }
             add(1);
@@ -215,7 +345,13 @@ static int PALConvertVideo(NSString *src, NSString *dir, int expect, void (^tick
         dispatch_group_wait(g, DISPATCH_TIME_FOREVER);
 
         BOOL ok = failed == 0;
-        if (ok) [ver writeToFile:[outDir stringByAppendingPathComponent:@".installed"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        if (scoped) [url stopAccessingSecurityScopedResource];
+        if (ok) {
+            [ver writeToFile:[outDir stringByAppendingPathComponent:@".installed"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            // 包在本 App 文稿 / 收件箱里（拖进来、隔空投送来的）：装完删掉，省 1.9G；「文件」App 里别处的包不动
+            NSString *doc = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+            if ([url.path hasPrefix:doc] || [url.path containsString:@"/Inbox/"]) [fm removeItemAtURL:url error:nil];
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             progress(1.0);
             done(ok, ok ? nil : [NSString stringWithFormat:@"%d 个文件没转成功", failed]);
@@ -233,6 +369,11 @@ static int PALConvertVideo(NSString *src, NSString *dir, int expect, void (^tick
 @property (nonatomic) double fraction;
 @property (nonatomic, strong) NSTimer *tipTimer;
 @property (nonatomic, weak) CAGradientLayer *shadeLayer;
+@property (nonatomic, strong) UIButton *pickButton;
+@property (nonatomic) BOOL importMode;
+@property (nonatomic, copy) void (^onPick)(void);
+- (void)showImport:(NSString *)message onPick:(void (^)(void))onPick;
+- (void)showProgress;
 @property (nonatomic) NSUInteger tipIndex;
 @property (nonatomic, strong) NSMutableArray<NSString *> *tipOrder;
 @end
@@ -387,12 +528,58 @@ static NSArray<NSString *> *PALTips(void)
     self.track.frame = CGRectMake((b.size.width - w) / 2, y, w, h);
     self.label.frame = CGRectMake(0, y - 34, b.size.width, 28);
     self.tip.frame = CGRectMake(0, y + h + 8, b.size.width, 22);
+    self.pickButton.frame = CGRectMake((b.size.width - 220) / 2, y - 14, 220, 44);
+    if (self.importMode) self.label.frame = CGRectMake(0, y - 56, b.size.width, 28);
     [self setFraction:self.fraction];
+}
+
+- (void)showImport:(NSString *)message onPick:(void (^)(void))onPick
+/*++
+  没有资源包时：同一张全家福，进度条换成「选择资源包」按钮 + 说明（2026-12-12 用户：App 和资源包拆开，iOS 导入资源包）。
+--*/
+{
+    [self loadViewIfNeeded];
+    self.importMode = YES;
+    self.onPick = onPick;
+    self.track.hidden = self.glow.hidden = YES;
+    self.label.text = message;
+    self.tip.text = @"也可以在「文件」App 里点资源包，或用隔空投送发到本机";
+    [self.tipTimer invalidate];
+    if (!self.pickButton) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        [b setTitle:@"选择资源包" forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont fontWithName:@"STKaiti" size:22] ?: [UIFont boldSystemFontOfSize:20];
+        [b setTitleColor:[UIColor colorWithRed:0.25 green:0.08 blue:0.04 alpha:1] forState:UIControlStateNormal];
+        b.backgroundColor = [UIColor colorWithRed:0.95 green:0.80 blue:0.42 alpha:0.95];
+        b.layer.cornerRadius = 22;
+        b.layer.borderColor = [UIColor colorWithRed:0.55 green:0.25 blue:0.10 alpha:1].CGColor;
+        b.layer.borderWidth = 1.5;
+        [b addTarget:self action:@selector(pickTapped) forControlEvents:UIControlEventTouchUpInside];
+        [self.view addSubview:b];
+        self.pickButton = b;
+    }
+    self.pickButton.hidden = NO;
+    [self.view setNeedsLayout];
+}
+
+- (void)pickTapped { if (self.onPick) self.onPick(); }
+
+- (void)showProgress
+{
+    self.importMode = NO;
+    self.pickButton.hidden = YES;
+    self.track.hidden = self.glow.hidden = NO;
+    [self.tipTimer invalidate];
+    self.tipOrder = nil;
+    [self setFraction:0];
+    [self nextTip];
+    self.tipTimer = [NSTimer scheduledTimerWithTimeInterval:3.5 target:self selector:@selector(nextTip) userInfo:nil repeats:YES];
 }
 
 - (void)setFraction:(double)f
 {
     _fraction = f;
+    if (self.importMode) return;
     CGFloat w = self.track.bounds.size.width * f;
     self.fill.frame = CGRectMake(0, 0, w, self.track.bounds.size.height);
     ((CALayer *)self.fill.layer.sublayers.firstObject).frame = CGRectMake(0, 0, self.track.bounds.size.width, self.track.bounds.size.height);

@@ -67,7 +67,7 @@ int sdlpal_main(int argc, char **argv)
     return exit_status;
 }
 
-@interface SDLPalAppDelegate ()
+@interface SDLPalAppDelegate () <UIDocumentPickerDelegate>
 /** in settings or in game? */
 @property (nonatomic) BOOL isInGame;
 @property (nonatomic) BOOL isInstalling;
@@ -130,61 +130,122 @@ int sdlpal_main(int argc, char **argv)
         if( [fileMgr fileExistsAtPath:placeholderPath] )
             [fileMgr removeItemAtPath:placeholderPath error:&err];
 
-    // 单文件 IPA：Documents 里没有配置就放默认配置（中文文本、OGG 音乐、GPU 等）
-    NSString *cfg = [docPath stringByAppendingPathComponent:@"sdlpal.cfg"];
-    NSString *def = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"game/sdlpal.cfg.default"];
-    if (![fileMgr fileExistsAtPath:cfg] && [fileMgr fileExistsAtPath:def])
-        [fileMgr copyItemAtPath:def toPath:cfg error:nil];
-
-    // 清掉老装法拷进 Documents 的数据（2026-12-12 用户同意删）：App 包自带 game/ 时，Documents 里和它同名的游戏文件、
-    // 旧美术包 hd2d 都不会再被读到。存档 *.rpg、配置、日志、画面设置不在 game/ 里，不会删
-    NSString *bundleGame = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"game"];
-    if ([fileMgr fileExistsAtPath:[bundleGame stringByAppendingPathComponent:@"Sss.mkf"]]) {
-        NSMutableArray *old = [[fileMgr contentsOfDirectoryAtPath:bundleGame error:nil] mutableCopy];
-        [old addObjectsFromArray:@[@"hd2d", @"dtest"]];
-        for (NSString *name in old) {
-            if ([name hasSuffix:@".default"] || [name isEqualToString:@"sdlpal.cfg"]) continue;
-            NSString *p = [docPath stringByAppendingPathComponent:name];
-            if ([fileMgr fileExistsAtPath:p]) {
-                // 先改名挪开（瞬间），后台再删：旧 hd2d 有 9 万多个文件，同步删会卡住启动
-                NSString *t = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"old_%@_%u", name, arc4random()]];
-                if ([fileMgr moveItemAtPath:p toPath:t error:nil])
-                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{ [[NSFileManager new] removeItemAtPath:t error:nil]; });
-                else
-                    [fileMgr removeItemAtPath:p error:nil];
-            }
-        }
-    }
-
-    if ([PALInstaller needsInstall]) {
-        [self runInstaller];
-    } else {
-        [self restart];
-    }
+    [self cleanOldDocuments];
+    [self startOrImport];
     return YES;
 }
 
-- (void)runInstaller {
+- (void)cleanOldDocuments {
+    // 清掉老装法拷进 Documents 的数据（2026-12-12 用户同意删）：游戏文件现在在 Application Support/game，
+    // Documents 里和它同名的旧游戏文件、旧美术包 hd2d 不会再被读到。存档 *.rpg、配置、日志、画面设置、资源包不删
+    NSFileManager *fileMgr = [NSFileManager defaultManager];
+    NSString *docPath = [NSString stringWithUTF8String:UTIL_SavePath()];
+    NSString *gameDir = [PALInstaller gameDir];
+    if (![fileMgr fileExistsAtPath:[gameDir stringByAppendingPathComponent:@"Sss.mkf"]]) return;
+    NSMutableArray *old = [[fileMgr contentsOfDirectoryAtPath:gameDir error:nil] mutableCopy];
+    [old addObjectsFromArray:@[@"hd2d", @"dtest"]];
+    for (NSString *name in old) {
+        if ([name hasSuffix:@".default"] || [name isEqualToString:@"sdlpal.cfg"]) continue;
+        NSString *p = [docPath stringByAppendingPathComponent:name];
+        if ([fileMgr fileExistsAtPath:p]) {
+            // 先改名挪开（瞬间），后台再删：旧 hd2d 有 9 万多个文件，同步删会卡住启动
+            NSString *t = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"old_%@_%u", name, arc4random()]];
+            if ([fileMgr moveItemAtPath:p toPath:t error:nil])
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{ [[NSFileManager new] removeItemAtPath:t error:nil]; });
+            else
+                [fileMgr removeItemAtPath:p error:nil];
+        }
+    }
+}
+
+- (void)startOrImport {
+    // App 和资源包分开分发（2026-12-12 用户）：文稿 / 收件箱里有新版本的资源包就装；装好了就进游戏；都没有就请玩家导入
+    NSURL *pending = [PALInstaller pendingPack];
+    NSString *pv = pending ? [PALInstaller versionOfPack:pending] : nil;
+    if (pv && (![PALInstaller isInstalled] || ![pv isEqualToString:[PALInstaller installedVersion]])) {
+        [self runInstallerWith:pending];
+    } else if ([PALInstaller isInstalled]) {
+        [self ensureConfig];
+        [self restart];
+    } else {
+        [self showImport:@"需要导入资源包才能开始游戏"];
+    }
+}
+
+- (void)ensureConfig {
+    // Documents 里没有配置就放默认配置（中文文本、OGG 音乐、GPU 等；随资源包来，在 game/sdlpal.cfg.default）
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *cfg = [[NSString stringWithUTF8String:UTIL_SavePath()] stringByAppendingPathComponent:@"sdlpal.cfg"];
+    NSString *def = [[PALInstaller gameDir] stringByAppendingPathComponent:@"sdlpal.cfg.default"];
+    if (![fm fileExistsAtPath:cfg] && [fm fileExistsAtPath:def]) [fm copyItemAtPath:def toPath:cfg error:nil];
+}
+
+- (PALInstallViewController *)installScreen {
     self.isInstalling = YES;
-    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    PALInstallViewController *vc = [PALInstallViewController new];
-    self.window.rootViewController = vc;
-    [self.window makeKeyAndVisible];
+    if (![self.window.rootViewController isKindOfClass:[PALInstallViewController class]]) {
+        self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+        self.window.rootViewController = [PALInstallViewController new];
+        [self.window makeKeyAndVisible];
+    }
+    return (PALInstallViewController *)self.window.rootViewController;
+}
+
+- (void)showImport:(NSString *)message {
+    PALInstallViewController *vc = [self installScreen];
+    __weak typeof(self) ws = self;
+    [vc showImport:message onPick:^{
+        UIDocumentPickerViewController *pk = [[UIDocumentPickerViewController alloc]
+            initWithDocumentTypes:@[@"com.jhz.pal98hd.pak", @"public.zip-archive", @"public.data"] inMode:UIDocumentPickerModeOpen];
+        pk.delegate = (id<UIDocumentPickerDelegate>)ws;
+        pk.allowsMultipleSelection = NO;
+        [ws.window.rootViewController presentViewController:pk animated:YES completion:nil];
+    }];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    if (urls.firstObject) [self runInstallerWith:urls.firstObject];
+}
+
+- (BOOL)application:(UIApplication *)app openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey, id> *)options {
+    // 「文件」App 里点资源包、隔空投送：在导入页就直接装；游戏中先存进文稿，下次启动时装
+    if (self.isInGame) {
+        BOOL scoped = [url startAccessingSecurityScopedResource];
+        NSString *doc = [NSString stringWithUTF8String:UTIL_SavePath()];
+        NSString *dst = [doc stringByAppendingPathComponent:url.lastPathComponent];
+        if (![url.path hasPrefix:doc]) {
+            [[NSFileManager defaultManager] removeItemAtPath:dst error:nil];
+            [[NSFileManager defaultManager] copyItemAtURL:url toURL:[NSURL fileURLWithPath:dst] error:nil];
+        }
+        if (scoped) [url stopAccessingSecurityScopedResource];
+        return YES;
+    }
+    [self runInstallerWith:url];
+    return YES;
+}
+
+- (void)runInstallerWith:(NSURL *)url {
+    PALInstallViewController *vc = [self installScreen];
+    [vc showProgress];
     [UIApplication sharedApplication].idleTimerDisabled = YES;      // 转换中别锁屏
     __weak typeof(self) ws = self;
-    [PALInstaller installWithProgress:^(double f) { vc.fraction = f; } done:^(BOOL ok, NSString *err) {
+    [PALInstaller installFromPack:url progress:^(double f) { vc.fraction = f; } done:^(BOOL ok, NSString *err) {
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         if (ok) {
             ws.isInstalling = NO;
             ws.window.hidden = YES;
             ws.window = nil;
+            [ws cleanOldDocuments];
+            [ws ensureConfig];
             [ws restart];
             return;
         }
-        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"资料展开没有完成" message:err
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"资源包导入没有完成" message:err
                                                             preferredStyle:UIAlertControllerStyleAlert];
         [a addAction:[UIAlertAction actionWithTitle:@"重试" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-            [ws runInstaller];
+            [ws runInstallerWith:url];
+        }]];
+        [a addAction:[UIAlertAction actionWithTitle:@"换一个文件" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) {
+            [ws showImport:@"需要导入资源包才能开始游戏"];
         }]];
         [vc presentViewController:a animated:YES completion:nil];
     }];
