@@ -14,7 +14,7 @@ android {
     compileSdkVersion 36
 
     defaultConfig {
-        applicationId "com.sdlpal.sdlpal"
+        applicationId "com.jhz.pal98hd"   // 2026-12-12 用户：网友装过上游 SDLPal（com.sdlpal.sdlpal）会撞包名；和 iOS 版同名。namespace 不动（Java 包、JNI 函数名跟它走）
         minSdkVersion 31
         targetSdkVersion 36
         ndkVersion "28.2.13676358"
