@@ -44,6 +44,7 @@ typedef struct tagGPUHDINSTANCE
    Uint16 srcX, srcY;
    Uint8  mode, shift, color, hd;   // hd: 0 = 无高清图，1 = 精灵（轮廓取高清 alpha），2 = 地图地块（轮廓取原版）
    Uint16 hdX, hdY;
+   Uint16 padX, padY;               // 超框精灵：高清图比原版帧四周各多出这么多高清像素，四边形跟着外扩
 } GPUHDINSTANCE;
 
 typedef struct tagHDENTRY
@@ -51,7 +52,8 @@ typedef struct tagHDENTRY
    Uint64 key;      // 0 = 空槽
    Uint8  state;    // kHDFile / kHDBad / kHDPanel
    Uint32 epoch;    // 装进高清图集时的图集代数；与当前代数不同就要重新装
-   Uint16 x, y, w, h;
+   Uint16 x, y, w, h;   // 在高清图集里的位置和大小（超框精灵含外扩）
+   Uint16 padX, padY;   // 超框精灵四周外扩（高清像素），其余为 0
 } HDENTRY;
 
 typedef struct tagHDEFFECTPARAMS
@@ -133,6 +135,7 @@ static struct
    BOOL                     fPending;
    Uint8                    bPending;        // 1 = 精灵，2 = 地图地块，3 = 字
    Uint16                   wPendingX, wPendingY;
+   Uint16                   wPendingPadX, wPendingPadY;   // 精灵的超框外扩（只在 bPending == 1 时有意义）
 
    HDENTRY                 *pEntries;
    Uint32                   dwEpoch;
@@ -380,6 +383,53 @@ VIDEO_GPU_HDLoadPicture(
    return VIDEO_GPU_HDLoadPictureEx(key, "", iWidth, iHeight);
 }
 
+static SDL_Surface *
+VIDEO_GPU_HDLoadSprite(
+   Uint64 key,
+   UINT   uiWidth,
+   UINT   uiHeight,
+   int   *piPadX,
+   int   *piPadY
+)
+/*++
+  读精灵的高清图。通常正好是原图的 4 倍；比 4 倍大的是「超框图」：AI 画的 Q 版大头、发髻、鸡冠、脚下影子
+  超出了原版帧，原图在它正中、四周对称外扩（2026-12-12 用户真机发现 NPC 头顶被平切、道具被切成方块）。
+  按 4 倍图的比例缩放到当前倍数，四周外扩量（当前倍数下的高清像素）写进 *piPadX / *piPadY。
+--*/
+{
+   SDL_Surface *pRaw = STBIMG_Load(PAL_va(0, "%s/%016llx.png", gHD.szArt, (unsigned long long)key));
+   SDL_Surface *pRGBA;
+   int          s = gHD.iScale, padX = 0, padY = 0, W, H;
+
+   *piPadX = *piPadY = 0;
+   if (pRaw == NULL)
+   {
+      return NULL;
+   }
+   pRGBA = SDL_ConvertSurface(pRaw, SDL_PIXELFORMAT_RGBA32);
+   SDL_DestroySurface(pRaw);
+   if (pRGBA == NULL)
+   {
+      return NULL;
+   }
+   if (pRGBA->w > (int)uiWidth * 4 || pRGBA->h > (int)uiHeight * 4)
+   {
+      padX = SDL_max(pRGBA->w - (int)uiWidth * 4, 0) / 2 * s / 4;
+      padY = SDL_max(pRGBA->h - (int)uiHeight * 4, 0) / 2 * s / 4;
+   }
+   W = (int)uiWidth * s + 2 * padX;
+   H = (int)uiHeight * s + 2 * padY;
+   if (pRGBA->w != W || pRGBA->h != H)
+   {
+      SDL_Surface *pScaled = SDL_ScaleSurface(pRGBA, W, H, SDL_SCALEMODE_LINEAR);
+      SDL_DestroySurface(pRGBA);
+      pRGBA = pScaled;
+   }
+   *piPadX = padX;
+   *piPadY = padY;
+   return pRGBA;
+}
+
 static BOOL
 VIDEO_GPU_HDUpload(
    SDL_GPUTexture    *pTexture,
@@ -565,10 +615,12 @@ static HDENTRY *
 VIDEO_GPU_HDFind(
    Uint64 key,
    UINT   uiWidth,
-   UINT   uiHeight
+   UINT   uiHeight,
+   BOOL   fSprite
 )
 /*++
   找到这张原图的高清图并保证它在高清图集里；没有高清图返回 NULL。
+  fSprite：精灵，允许超框图（VIDEO_GPU_HDLoadSprite）；填充地块必须严格是原图的倍数。
 --*/
 {
    HDENTRY *pEntry;
@@ -583,27 +635,31 @@ VIDEO_GPU_HDFind(
    {
       return NULL;
    }
-   if (pEntry->epoch != gHD.dwEpoch || pEntry->w != w || pEntry->h != h)
+   if (pEntry->epoch != gHD.dwEpoch || pEntry->w != w + 2 * pEntry->padX || pEntry->h != h + 2 * pEntry->padY)
    {
+      int          padX = 0, padY = 0;
       SDL_Surface *pRGBA = (pEntry->state == kHDPanel) ? VIDEO_HD_BuildPanel(w, h, 14 * gHD.iScale)
-                                                       : VIDEO_GPU_HDLoadPicture(key, w, h);
+                         : fSprite ? VIDEO_GPU_HDLoadSprite(key, uiWidth, uiHeight, &padX, &padY)
+                                   : VIDEO_GPU_HDLoadPicture(key, w, h);
       if (pRGBA == NULL)
       {
          UTIL_LogOutput(LOGLEVEL_ERROR, "[HD] cannot load %016llx.png\n", (unsigned long long)key);
          pEntry->state = kHDBad;
          return NULL;
       }
-      if (!VIDEO_GPU_HDPlaceOrReset(w, h, &pEntry->x, &pEntry->y))
+      if (!VIDEO_GPU_HDPlaceOrReset(pRGBA->w, pRGBA->h, &pEntry->x, &pEntry->y))
       {
          SDL_DestroySurface(pRGBA);
          pEntry->state = kHDBad;
          return NULL;
       }
       VIDEO_GPU_HDUpload(gHD.pAtlas, pRGBA, pEntry->x, pEntry->y);
-      SDL_DestroySurface(pRGBA);
       pEntry->epoch = gHD.dwEpoch;
-      pEntry->w = (Uint16)w;
-      pEntry->h = (Uint16)h;
+      pEntry->w = (Uint16)pRGBA->w;
+      pEntry->h = (Uint16)pRGBA->h;
+      pEntry->padX = (Uint16)padX;
+      pEntry->padY = (Uint16)padY;
+      SDL_DestroySurface(pRGBA);
       gHD.dwLoads++;
    }
    gHD.dwHits++;
@@ -1139,7 +1195,7 @@ VIDEO_GPU_HDPrepareRLE(
          // 指纹混入地图号：同一块填充地块在不同地图里画得不同，按全局指纹存会互相串（2026-12-11 地图 225
          // 空地上出现别的地图的村庄碎块）。tools/produce_map.py fill_tiles 用同样的混法存
          pEntry = VIDEO_GPU_HDFind(VIDEO_GPU_HDHash(pRLE, VIDEO_GPU_HDRLELength(pRLE, uiWidth, uiHeight)) ^
-            (0x9E3779B97F4A7C15ULL * (Uint64)(gHDMap.iLoaded + 1)), uiWidth, uiHeight);
+            (0x9E3779B97F4A7C15ULL * (Uint64)(gHDMap.iLoaded + 1)), uiWidth, uiHeight, FALSE);
       }
       if (pEntry != NULL)
       {
@@ -1159,13 +1215,15 @@ VIDEO_GPU_HDPrepareRLE(
    key = VIDEO_GPU_HDHash(pRLE, len);
    VIDEO_GPU_HDDump(key, "rle", pRLE, len, uiWidth, uiHeight);
 
-   pEntry = VIDEO_GPU_HDFind(key, uiWidth, uiHeight);
+   pEntry = VIDEO_GPU_HDFind(key, uiWidth, uiHeight, TRUE);
    if (pEntry != NULL)
    {
       gHD.fPending = TRUE;
       gHD.bPending = 1;
       gHD.wPendingX = pEntry->x;
       gHD.wPendingY = pEntry->y;
+      gHD.wPendingPadX = pEntry->padX;
+      gHD.wPendingPadY = pEntry->padY;
    }
 }
 
@@ -2947,7 +3005,7 @@ VIDEO_GPU_HDCreateSpritePipeline(
    SDL_GPUGraphicsPipelineCreateInfo info;
    SDL_GPUColorTargetDescription     target;
    SDL_GPUVertexBufferDescription    buffer;
-   SDL_GPUVertexAttribute            attributes[5];
+   SDL_GPUVertexAttribute            attributes[6];
    SDL_GPUGraphicsPipeline          *pPipeline = NULL;
    SDL_GPUShader *pVertexShader = VIDEO_GPU_HD_SHADER(sprite_hd_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
    SDL_GPUShader *pFragmentShader = VIDEO_GPU_HD_SHADER(sprite_hd_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 0);
@@ -2975,6 +3033,9 @@ VIDEO_GPU_HDCreateSpritePipeline(
       attributes[4].location = 4;
       attributes[4].format = SDL_GPU_VERTEXELEMENTFORMAT_USHORT2;
       attributes[4].offset = offsetof(GPUHDINSTANCE, hdX);
+      attributes[5].location = 5;
+      attributes[5].format = SDL_GPU_VERTEXELEMENTFORMAT_USHORT2;
+      attributes[5].offset = offsetof(GPUHDINSTANCE, padX);
 
       SDL_zero(target);
       target.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -2985,7 +3046,7 @@ VIDEO_GPU_HDCreateSpritePipeline(
       info.vertex_input_state.vertex_buffer_descriptions = &buffer;
       info.vertex_input_state.num_vertex_buffers = 1;
       info.vertex_input_state.vertex_attributes = attributes;
-      info.vertex_input_state.num_vertex_attributes = 5;
+      info.vertex_input_state.num_vertex_attributes = 6;
       info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP;
       info.target_info.color_target_descriptions = &target;
       info.target_info.num_color_targets = 1;

@@ -26,6 +26,14 @@
 
 #define MAX_SPRITE_TO_DRAW         2048
 
+//
+// 高清层上的超框精灵（Q 版大头、发髻、脚下影子画出了原版帧）最多四周各多出这么多原版像素。
+// 找「挡在精灵前面的地块」时按这个范围外扩，超出原版帧的部分也会被屋檐、栅栏正确挡住。
+// 多找到的地块本来就在底图上、按自己的深度重画一遍，原版画面不变；只在高清层开着时外扩。
+// tools/repaint_sprites.py 输出超框图时按同一个上限截（HD_SPRITE_MARGIN）。
+//
+#define HD_SPRITE_MARGIN           16
+
 typedef struct tagSPRITE_TO_DRAW
 {
    LPCBITMAPRLE     lpSpriteFrame; // pointer to the frame bitmap
@@ -65,6 +73,10 @@ PAL_AddSpriteToDraw(
 --*/
 {
    assert(g_nSpriteToDraw < MAX_SPRITE_TO_DRAW);
+   if (g_nSpriteToDraw >= MAX_SPRITE_TO_DRAW)
+   {
+      return;
+   }
 
    g_rgSpriteToDraw[g_nSpriteToDraw].lpSpriteFrame = lpSpriteFrame;
    g_rgSpriteToDraw[g_nSpriteToDraw].pos = PAL_XY(x, y);
@@ -100,8 +112,9 @@ PAL_CalcCoverTiles(
    const int       sy = PAL_Y(gpGlobals->viewport) + PAL_Y(lpSpriteToDraw->pos) - lpSpriteToDraw->iLayer;
    const int       sh = ((sx % 32) ? 1 : 0);
 
-   const int       width = PAL_RLEGetWidth(lpSpriteToDraw->lpSpriteFrame);
-   const int       height = PAL_RLEGetHeight(lpSpriteToDraw->lpSpriteFrame);
+   const int       m = VIDEO_HD_Shown() ? HD_SPRITE_MARGIN : 0;
+   const int       width = PAL_RLEGetWidth(lpSpriteToDraw->lpSpriteFrame) + 2 * m;
+   const int       height = PAL_RLEGetHeight(lpSpriteToDraw->lpSpriteFrame) + m;
 
    int             dx = 0;
    int             dy = 0;
@@ -110,7 +123,7 @@ PAL_CalcCoverTiles(
    //
    // Loop through all the tiles in the area of the sprite.
    //
-   for (y = (sy - height - 15) / 16; y <= sy / 16; y++)
+   for (y = (sy - height - 15) / 16; y <= (sy + m) / 16; y++)
    {
       for (x = (sx - width / 2) / 32; x <= (sx + width / 2) / 32; x++)
       {

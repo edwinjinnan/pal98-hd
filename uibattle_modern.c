@@ -627,10 +627,13 @@ PAL_ModernGridMenu(
 #define DLG_LINES    4
 #define DLG_MAXCH    48
 
+#include "dialog_faces.h"
+
 static struct
 {
 	BOOL   fShown;
 	int    iFace;
+	int    iFaceOpen;        // 对话开场指令给的头像（换人说话时按说话人改 iFace，开场头像留作参照）
 	BYTE   bLoc;
 	WCHAR  szTitle[32];
 	WCHAR  rgLine[DLG_LINES][DLG_MAXCH + 1];
@@ -662,6 +665,7 @@ PAL_ModernDialogStart(
 {
 	SDL_memset(&g_Dlg, 0, sizeof(g_Dlg));
 	g_Dlg.iFace = iFace;
+	g_Dlg.iFaceOpen = iFace;
 	g_Dlg.bLoc = bLoc;
 	g_Dlg.nLine = -1;
 }
@@ -676,6 +680,31 @@ PAL_ModernDialogTitle(
 	// 标签里不要末尾的冒号
 	while (n > 0 && (g_Dlg.szTitle[n - 1] == 0xff1a || g_Dlg.szTitle[n - 1] == 0x2236 || g_Dlg.szTitle[n - 1] == ':')) n--;
 	g_Dlg.szTitle[n] = 0;
+
+	//
+	// 头像跟着说话人走（2026-12-12 用户真机：中年人说话却显示李逍遥头像）。剧本只在对话开场给一个头像，之后同一个框里
+	// 换人说话只插「名字：」一行。开场有头像时：说话人用过开场头像（含主角的表情头像、同一人的别称）就保持开场头像，
+	// 否则换成说话人自己的默认头像，路人没有头像就不显示。表由 tools/gen_dialog_faces.py 从剧本学出（dialog_faces.h）。
+	//
+	if (g_Dlg.iFaceOpen > 0)
+	{
+		int i, k, face = 0;
+		for (i = 0; i < (int)(sizeof(g_rgDialogFaces) / sizeof(g_rgDialogFaces[0])); i++)
+		{
+			const unsigned short *nm = g_rgDialogFaces[i].name;
+			for (k = 0; nm[k] && (unsigned short)g_Dlg.szTitle[k] == nm[k]; k++) {}
+			if (nm[k] == 0 && g_Dlg.szTitle[k] == 0)
+			{
+				face = g_rgDialogFaces[i].faces[0];
+				for (k = 0; g_rgDialogFaces[i].faces[k]; k++)
+				{
+					if (g_rgDialogFaces[i].faces[k] == g_Dlg.iFaceOpen) face = g_Dlg.iFaceOpen;
+				}
+				break;
+			}
+		}
+		g_Dlg.iFace = face;
+	}
 }
 
 VOID

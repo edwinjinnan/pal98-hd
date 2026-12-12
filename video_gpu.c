@@ -1117,6 +1117,8 @@ VIDEO_GPU_AddInstance(
 )
 {
    GPUINSTANCE *pInstance;
+   SDL_Rect     rect;
+   BOOL         fPad = gHD.iScale && gHD.fPending && gHD.bPending == 1 && (gHD.wPendingPadX || gHD.wPendingPadY);
 
    if (gGPU.pBatchTarget != pTarget || gGPU.nInstances == MAX_INSTANCES)
    {
@@ -1124,21 +1126,27 @@ VIDEO_GPU_AddInstance(
       gGPU.pBatchTarget = pTarget;
    }
 
+   //
+   // 超框精灵在高清层上比原版帧大：批次范围按外扩后的大小算，阴影判重叠才不漏
+   //
+   rect.x = x;
+   rect.y = y;
+   rect.w = w;
+   rect.h = h;
+   if (fPad)
+   {
+      int ex = (gHD.wPendingPadX + gHD.iScale - 1) / gHD.iScale, ey = (gHD.wPendingPadY + gHD.iScale - 1) / gHD.iScale;
+      rect.x -= ex;
+      rect.y -= ey;
+      rect.w += 2 * ex;
+      rect.h += 2 * ey;
+   }
    if (gGPU.nInstances == 0)
    {
-      gGPU.batchBounds.x = x;
-      gGPU.batchBounds.y = y;
-      gGPU.batchBounds.w = w;
-      gGPU.batchBounds.h = h;
+      gGPU.batchBounds = rect;
    }
    else
    {
-      SDL_Rect rect;
-
-      rect.x = x;
-      rect.y = y;
-      rect.w = w;
-      rect.h = h;
       SDL_GetRectUnion(&gGPU.batchBounds, &rect, &gGPU.batchBounds);
    }
 
@@ -1161,6 +1169,8 @@ VIDEO_GPU_AddInstance(
       pHD->hd = gHD.fPending ? gHD.bPending : 0;
       pHD->hdX = gHD.fPending ? gHD.wPendingX : 0;
       pHD->hdY = gHD.fPending ? gHD.wPendingY : 0;
+      pHD->padX = fPad ? gHD.wPendingPadX : 0;
+      pHD->padY = fPad ? gHD.wPendingPadY : 0;
 
       //
       // 有高清图的精灵（人物、敌人、道具、头像）不再画进原版层：否则高清图透明、原版不透明的地方会
@@ -3897,6 +3907,7 @@ VIDEO_HD_RNGFrame(
    GPUSURFACE  *pEntry;
    SDL_Surface *pFrame, *pOut;
    int          s = gHD.iScale, CWd, CHt, SX, SY, FW, FH, j, i;
+   BOOL         fNative;
 
    if (!s) return FALSE;
    if (gpGlobals->fNightPalette) return FALSE;
@@ -3905,7 +3916,12 @@ VIDEO_HD_RNGFrame(
    pFrame = VIDEO_HD_LoadRGBA(PAL_va(0, "%s/rng/%04d/%04d.jpg", gHD.szArt, iNum, iFrame));
    if (pFrame == NULL) return FALSE;
    FW = PARTIAL_WIDTH * s; FH = PARTIAL_HEIGHT * s;
-   if (pFrame->w != FW || pFrame->h != FH)
+   //
+   // 帧比例不是 16:10（LibTV 重做的视频过场，16:9 原样存）：保持自身比例，下面直接按它盖满画布。
+   // 先压成 16:10 再盖满 iPhone 画布，会把视频上下裁两次（满月被切掉，2026-12-11）
+   //
+   fNative = (pFrame->w * FH != pFrame->h * FW);
+   if (!fNative && (pFrame->w != FW || pFrame->h != FH))
    {
       SDL_Surface *pScaled = SDL_ScaleSurface(pFrame, FW, FH, SDL_SCALEMODE_LINEAR);
       SDL_DestroySurface(pFrame);
@@ -3915,7 +3931,7 @@ VIDEO_HD_RNGFrame(
    CWd = SCREEN_WIDTH * s; CHt = SCREEN_HEIGHT * s;
    SX = g_iSafeX * s; SY = g_iSafeY * s;
 
-   if (CWd == FW && CHt == FH)
+   if (CWd == FW && CHt == FH && !fNative)
    {
       pOut = pFrame;
       pFrame = NULL;
@@ -3937,7 +3953,7 @@ VIDEO_HD_RNGFrame(
       }
       pOut = SDL_CreateSurface(CWd, CHt, SDL_PIXELFORMAT_RGBA32);
       if (pOut == NULL) { SDL_DestroySurface(pFrame); return FALSE; }
-      if (s_pPlate && s_pMask)
+      if (s_pPlate && s_pMask && !fNative)
       {
          //
          // 底板 1920x960：中间 1280x800 对着帧（底板坐标 320..1600、80..880），按安全区位置对齐；画布超出底板的部分边缘延伸
@@ -3968,8 +3984,8 @@ VIDEO_HD_RNGFrame(
          //
          // 镜头在动：等比放大到盖满画布，居中裁边
          //
-         double       k = SDL_max((double)CWd / FW, (double)CHt / FH);
-         int          bw = (int)(FW * k + 0.999), bh = (int)(FH * k + 0.999);
+         double       k = SDL_max((double)CWd / pFrame->w, (double)CHt / pFrame->h);
+         int          bw = (int)(pFrame->w * k + 0.999), bh = (int)(pFrame->h * k + 0.999);
          SDL_Surface *pBig = SDL_ScaleSurface(pFrame, bw, bh, SDL_SCALEMODE_LINEAR);
          if (pBig == NULL) { SDL_DestroySurface(pOut); SDL_DestroySurface(pFrame); return FALSE; }
          {
