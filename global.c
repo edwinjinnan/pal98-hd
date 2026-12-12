@@ -204,6 +204,8 @@ PAL_InitGlobals(
    gpGlobals->lpObjectDesc = gConfig.fIsWIN95 ? NULL : PAL_LoadObjectDesc("desc.dat");
    gpGlobals->bCurrentSaveSlot = 1;
 
+   PAL_CheatLoad();         // 金手指开关（存档目录 cheats.txt）
+
    return 0;
 }
 
@@ -2406,4 +2408,53 @@ PAL_PlayerLevelUp(
    gpGlobals->Exp.rgPrimaryExp[wPlayerRole].wExp = 0;
    gpGlobals->Exp.rgPrimaryExp[wPlayerRole].wLevel =
       gpGlobals->g.PlayerRoles.rgwLevel[wPlayerRole];
+}
+
+//
+// 金手指开关：存档目录的 cheats.txt，一行一个「名字=0/1」（2026-12-12）
+//
+PALCHEAT gCheat;
+
+static const struct { const char *name; BOOL *p; } g_rgCheatKeys[] = {
+   { "invincible", &gCheat.fInvincible }, { "onehit", &gCheat.fOneHitKill }, { "nochase", &gCheat.fNoChase },
+   { "tripleexp", &gCheat.fTripleExp },   { "noclip", &gCheat.fNoClip },
+};
+
+VOID
+PAL_CheatLoad(
+   VOID
+)
+{
+   char  line[128];
+   int   i, v;
+   FILE *fp;
+   SDL_zero(gCheat);
+   if (gConfig.pszSavePath == NULL) return;
+   fp = UTIL_OpenFileAtPathForMode(gConfig.pszSavePath, "cheats.txt", "r");
+   if (fp == NULL) return;
+   while (fgets(line, sizeof(line), fp))
+   {
+      for (i = 0; i < (int)(sizeof(g_rgCheatKeys) / sizeof(g_rgCheatKeys[0])); i++)
+      {
+         size_t n = strlen(g_rgCheatKeys[i].name);
+         if (strncmp(line, g_rgCheatKeys[i].name, n) == 0 && line[n] == '=' && sscanf(line + n + 1, "%d", &v) == 1)
+            *g_rgCheatKeys[i].p = (v != 0);
+      }
+   }
+   fclose(fp);
+}
+
+VOID
+PAL_CheatSave(
+   VOID
+)
+{
+   int   i;
+   FILE *fp;
+   if (gConfig.pszSavePath == NULL) return;
+   fp = UTIL_OpenFileAtPathForMode(gConfig.pszSavePath, "cheats.txt", "w");
+   if (fp == NULL) return;
+   for (i = 0; i < (int)(sizeof(g_rgCheatKeys) / sizeof(g_rgCheatKeys[0])); i++)
+      fprintf(fp, "%s=%d\n", g_rgCheatKeys[i].name, *g_rgCheatKeys[i].p ? 1 : 0);
+   fclose(fp);
 }

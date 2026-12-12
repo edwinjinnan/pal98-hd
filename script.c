@@ -338,7 +338,8 @@ PAL_MonsterChasePlayer(
    WORD             wMonsterSpeed = 0, prevx, prevy;
    int              x, y, i, j, l;
 
-   if (gpGlobals->wChaseRange != 0)
+   // 金手指「怪物不追」（2026-12-12）：效果同驱魔香，但不改 wChaseRange（它会写进存档，关掉后要能立即恢复）
+   if (gpGlobals->wChaseRange != 0 && !gCheat.fNoChase)
    {
       x = PAL_X(gpGlobals->viewport) + PAL_X(gpGlobals->partyoffset) - pEvtObj->x;
       y = PAL_Y(gpGlobals->viewport) + PAL_Y(gpGlobals->partyoffset) - pEvtObj->y;

@@ -599,6 +599,10 @@ PAL_BattleBackupStat(
    }
 }
 
+// 金手指「一击必杀」：我方行动开始时的敌人体力快照（2026-12-12）
+static SHORT g_rgCheatEnemyHP[MAX_ENEMIES_IN_TEAM];
+static BOOL  g_fCheatEnemySnap = FALSE;
+
 static BOOL
 PAL_BattleDisplayStatChange(
    VOID
@@ -737,6 +741,28 @@ PAL_BattlePostActionCheck(
    int      i, j;
    BOOL     fFade = FALSE;
    BOOL     fEnemyRemaining = FALSE;
+
+   //
+   // 金手指（2026-12-12）：一击必杀 = 我方这次行动里掉了血的敌人直接倒下
+   // （对照行动开始时的快照；wPrevHP 不能用：普攻每一下显示完伤害就会刷新它）；
+   // 无敌 = 我方体力回满（在判定阵亡之前）
+   //
+   if (gCheat.fOneHitKill && g_fCheatEnemySnap)
+   {
+      for (i = 0; i <= g_Battle.wMaxEnemyIndex; i++)
+      {
+         if (g_Battle.rgEnemy[i].wObjectID != 0 && (SHORT)g_Battle.rgEnemy[i].e.wHealth < g_rgCheatEnemyHP[i])
+            g_Battle.rgEnemy[i].e.wHealth = 0;
+      }
+   }
+   if (gCheat.fInvincible)
+   {
+      for (i = 0; i <= gpGlobals->wMaxPartyMemberIndex; i++)
+      {
+         WORD w = gpGlobals->rgParty[i].wPlayerRole;
+         gpGlobals->g.PlayerRoles.rgwHP[w] = gpGlobals->g.PlayerRoles.rgwMaxHP[w];
+      }
+   }
 
    for (i = 0; i <= g_Battle.wMaxEnemyIndex; i++)
    {
@@ -3684,6 +3710,9 @@ PAL_BattlePlayerPerformAction(
    SHORT origTarget = g_Battle.rgPlayer[wPlayerIndex].action.sTarget;
    PAL_BattlePlayerValidateAction(wPlayerIndex);
    PAL_BattleBackupStat();
+   for (i = 0; i <= g_Battle.wMaxEnemyIndex; i++)
+      g_rgCheatEnemyHP[i] = (SHORT)g_Battle.rgEnemy[i].e.wHealth;
+   g_fCheatEnemySnap = TRUE;
 
    sTarget = g_Battle.rgPlayer[wPlayerIndex].action.sTarget;
 
@@ -4495,6 +4524,7 @@ PAL_BattlePlayerPerformAction(
    g_Battle.rgPlayer[wPlayerIndex].flTimeMeter = 0;
 
    PAL_BattlePostActionCheck(FALSE);
+   g_fCheatEnemySnap = FALSE;
    
    //
    // Revert target slot of this player 

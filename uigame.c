@@ -434,6 +434,103 @@ PAL_DisplaySettingsMenu(
    }
 }
 
+//
+// 金手指（2026-12-12，用户要的仙剑一代常见修改项）
+//
+static VOID
+PAL_CheatToast(
+   WORD      wLabel
+)
+/*++
+  一次性的项做完后，在屏幕中间亮一下这一项的名字表示已生效（约 0.7 秒）。
+--*/
+{
+   LPCWSTR  s = PAL_GetWord(wLabel);
+   int      len = 0;
+   while (s[len]) len++;
+   LPBOX    lpBox = PAL_CreateSingleLineBox(PAL_XY(160 - len * 8 - 8, 86), len + 1, TRUE);
+   PAL_DrawText(s, PAL_XY(160 - len * 8 + 6, 96), MENUITEM_COLOR_CONFIRMED, FALSE, TRUE, FALSE);
+   UTIL_Delay(700);
+   PAL_DeleteBox(lpBox);
+   VIDEO_UpdateScreen(NULL);
+}
+
+static VOID
+PAL_CheatMenu(
+   VOID
+)
+{
+   static const WORD rgItemsToGive[] = { 101, 107, 89, 95, 98, 103, 111, 109, 90, 91 };   // 金创药 灵山仙芝 九节菖蒲 还魂香 天香续命露 紫菁玉蓉膏 灵葫仙丹 天仙玉露 驱魔香 十里香
+   MENUITEM rgMenuItem[] = {
+      { 1, CHEAT_LABEL_INVINCIBLE, TRUE, PAL_XY(133, 24) },
+      { 2, CHEAT_LABEL_ONEHIT,     TRUE, PAL_XY(133, 24 + 18) },
+      { 3, CHEAT_LABEL_NOCHASE,    TRUE, PAL_XY(133, 24 + 36) },
+      { 4, CHEAT_LABEL_TRIPLEEXP,  TRUE, PAL_XY(133, 24 + 54) },
+      { 5, CHEAT_LABEL_NOCLIP,     TRUE, PAL_XY(133, 24 + 72) },
+      { 6, CHEAT_LABEL_MONEY,      TRUE, PAL_XY(133, 24 + 90) },
+      { 7, CHEAT_LABEL_HEAL,       TRUE, PAL_XY(133, 24 + 108) },
+      { 8, CHEAT_LABEL_ITEMS,      TRUE, PAL_XY(133, 24 + 126) },
+      { 9, CHEAT_LABEL_MAGIC,      TRUE, PAL_XY(133, 24 + 144) },
+   };
+   const int      n = sizeof(rgMenuItem) / sizeof(rgMenuItem[0]);
+   const SDL_Rect rect = {120, 12, 200, 186};
+   LPBOX          lpBox;
+   WORD           w;
+   int            i, j;
+   BOOL          *rgToggle[] = { &gCheat.fInvincible, &gCheat.fOneHitKill, &gCheat.fNoChase, &gCheat.fTripleExp, &gCheat.fNoClip };
+
+   lpBox = PAL_CreateBox(PAL_XY(120, 12), n - 1, PAL_MenuTextMaxWidth(rgMenuItem, n) - 1, 0, TRUE);
+   w = PAL_ReadMenu(NULL, rgMenuItem, n, 0, MENUITEM_COLOR);
+   PAL_DeleteBox(lpBox);
+   VIDEO_UpdateScreen(&rect);
+   if (w == MENUITEM_VALUE_CANCELLED) return;
+
+   if (w >= 1 && w <= 5)
+   {
+      *rgToggle[w - 1] = PAL_SwitchMenu(*rgToggle[w - 1]);
+      PAL_CheatSave();
+      return;
+   }
+
+   switch (w)
+   {
+   case 6:
+      gpGlobals->dwCash = SDL_min(gpGlobals->dwCash + 50000, 99999999);
+      break;
+
+   case 7:
+      for (i = 0; i <= gpGlobals->wMaxPartyMemberIndex; i++)
+      {
+         WORD r = gpGlobals->rgParty[i].wPlayerRole;
+         gpGlobals->g.PlayerRoles.rgwHP[r] = gpGlobals->g.PlayerRoles.rgwMaxHP[r];
+         gpGlobals->g.PlayerRoles.rgwMP[r] = gpGlobals->g.PlayerRoles.rgwMaxMP[r];
+      }
+      break;
+
+   case 8:
+      for (i = 0; i < (int)(sizeof(rgItemsToGive) / sizeof(rgItemsToGive[0])); i++)
+         PAL_AddItemToInventory(rgItemsToGive[i], 20);
+      break;
+
+   case 9:
+      //
+      // 队伍里每个人学会升级表里自己的全部仙术（和正常升级学到的是同一批，不会学到别人的招）
+      //
+      for (i = 0; i <= gpGlobals->wMaxPartyMemberIndex; i++)
+      {
+         WORD r = gpGlobals->rgParty[i].wPlayerRole;
+         if (r >= MAX_PLAYABLE_PLAYER_ROLES) continue;
+         for (j = 0; j < gpGlobals->g.nLevelUpMagic; j++)
+         {
+            WORD m = gpGlobals->g.lprgLevelUpMagic[j].m[r].wMagic;
+            if (m != 0) PAL_AddMagic(r, m);
+         }
+      }
+      break;
+   }
+   PAL_CheatToast(rgMenuItem[w - 1].wNumWord);
+}
+
 #ifndef PAL_CLASSIC
 
 static VOID
@@ -580,7 +677,7 @@ PAL_SystemMenu(
    LPBOX               lpMenuBox;
    WORD                wReturnValue;
    int                 iSlot, i;
-   const SDL_Rect      rect = {40, 60, 280, 135};
+   const SDL_Rect      rect = {40, 40, 280, 160};
 
    //
    // Create menu items
@@ -596,22 +693,34 @@ PAL_SystemMenu(
 #if !defined(PAL_CLASSIC)
       { 6,      SYSMENU_LABEL_BATTLEMODE,    TRUE,     PAL_XY(53, 72 + 90) },
       { 7,      SYSMENU_LABEL_DISPLAY,       TRUE,     PAL_XY(53, 72 + 108) },
+      { 8,      SYSMENU_LABEL_CHEAT,         TRUE,     PAL_XY(53, 72 + 126) },
 #else
       { 7,      SYSMENU_LABEL_DISPLAY,       TRUE,     PAL_XY(53, 72 + 90) },
+      { 8,      SYSMENU_LABEL_CHEAT,         TRUE,     PAL_XY(53, 72 + 108) },
 #endif
    };
-   // 「画面设置」只在装了高清包时出现（放在最后一项）
-   const int           nSystemMenuItem = sizeof(rgSystemMenuItem) / sizeof(MENUITEM) - (VIDEO_HD_Available() ? 0 : 1);
+   MENUITEM            rgItems[sizeof(rgSystemMenuItem) / sizeof(MENUITEM)];
+   int                 yShift;
+   // 「画面设置」「金手指」只在装了高清包时出现（放在最后两项）
+   const int           nSystemMenuItem = sizeof(rgSystemMenuItem) / sizeof(MENUITEM) - (VIDEO_HD_Available() ? 0 : 2);
+
+   //
+   // 项多了原位置放不下（屏幕高 200）：整个菜单往上挪，最后一项不超过 y=180（2026-12-12 加「金手指」）
+   //
+   SDL_memcpy(rgItems, rgSystemMenuItem, sizeof(rgItems));
+   yShift = SDL_max(0, PAL_Y(rgItems[nSystemMenuItem - 1].pos) - 180);
+   for (i = 0; i < nSystemMenuItem; i++)
+      rgItems[i].pos = PAL_XY(PAL_X(rgItems[i].pos), PAL_Y(rgItems[i].pos) - yShift);
 
    //
    // Create the menu box.
    //
-   lpMenuBox = PAL_CreateBox(PAL_XY(40, 60), nSystemMenuItem - 1, PAL_MenuTextMaxWidth(rgSystemMenuItem, nSystemMenuItem) - 1, 0, TRUE);
+   lpMenuBox = PAL_CreateBox(PAL_XY(40, 60 - yShift), nSystemMenuItem - 1, PAL_MenuTextMaxWidth(rgItems, nSystemMenuItem) - 1, 0, TRUE);
 
    //
    // Perform the menu.
    //
-   wReturnValue = PAL_ReadMenu(PAL_SystemMenu_OnItemChange, rgSystemMenuItem, nSystemMenuItem, gpGlobals->iCurSystemMenuItem, MENUITEM_COLOR);
+   wReturnValue = PAL_ReadMenu(PAL_SystemMenu_OnItemChange, rgItems, nSystemMenuItem, gpGlobals->iCurSystemMenuItem, MENUITEM_COLOR);
 
    if (wReturnValue == MENUITEM_VALUE_CANCELLED)
    {
@@ -691,6 +800,13 @@ PAL_SystemMenu(
       // 画面设置：高清画面 / 复古滤镜 / 特效强度
       //
       PAL_DisplaySettingsMenu();
+      break;
+
+   case 8:
+      //
+      // 金手指
+      //
+      PAL_CheatMenu();
       break;
 
 #if !defined(PAL_CLASSIC)

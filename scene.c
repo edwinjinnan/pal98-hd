@@ -848,7 +848,21 @@ PAL_UpdateParty(
       //
       // Check for obstacles on the destination location
       //
-      if (!PAL_CheckObstacleWithRange(PAL_XY(xTarget, yTarget), TRUE, 0, TRUE))
+      //
+      // 金手指「穿墙」（2026-12-12）：不看地图阻挡和人物，只守住地图边缘（和 PAL_CheckObstacleWithRange 的边缘判定一致）
+      //
+      BOOL fBlocked;
+      if (gCheat.fNoClip)
+      {
+         int bx = PAL_X(gpGlobals->partyoffset) / 32, by = PAL_Y(gpGlobals->partyoffset) / 16;
+         int tx = xTarget / 32, ty = yTarget / 16;
+         fBlocked = (tx < bx || tx >= 2048 / 32 - bx - 1 || ty < by || ty >= 2048 - by - 1);
+      }
+      else
+      {
+         fBlocked = PAL_CheckObstacleWithRange(PAL_XY(xTarget, yTarget), TRUE, 0, TRUE);
+      }
+      if (!fBlocked)
       {
          //
          // Player will actually be moved. Store trail.

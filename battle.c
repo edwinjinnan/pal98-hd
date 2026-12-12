@@ -1008,6 +1008,8 @@ PAL_BattleWon(
 
    VIDEO_BackupScreen(gpScreen);
 
+   if (gCheat.fTripleExp) g_Battle.iExpGained *= 3;    // 金手指：经验三倍（2026-12-12）
+
    if (g_Battle.iExpGained > 0)
    {
       int w1 = PAL_WordWidth(BATTLEWIN_GETEXP_LABEL) + 3;

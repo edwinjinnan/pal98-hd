@@ -754,4 +754,21 @@ PAL_PlayerLevelUp(
 
 PAL_C_LINKAGE_END
 
+//
+// 金手指（2026-12-12）：开关状态存在存档目录的 cheats.txt，跨启动保留
+//
+typedef struct tagPALCHEAT
+{
+   BOOL   fInvincible;      // 无敌：每次行动后我方体力回满
+   BOOL   fOneHitKill;      // 一击必杀：本次行动掉了血的敌人直接倒下
+   BOOL   fNoChase;         // 怪物不追：相当于驱魔香常开
+   BOOL   fTripleExp;       // 经验三倍
+   BOOL   fNoClip;          // 穿墙：走路不看地图阻挡（地图边缘照旧）
+} PALCHEAT;
+
+extern PALCHEAT gCheat;
+
+VOID PAL_CheatLoad(VOID);
+VOID PAL_CheatSave(VOID);
+
 #endif

@@ -36,6 +36,7 @@
 #include "main.h"
 
 #define AUTO_MAX_SHOTS 32
+#define AUTO_MAX_KEYS  48
 #define AUTO_KEY_TAB   0x80000000u   // 不是游戏键：模拟 Tab，切换高清 / 原版画面
 #define AUTO_KEY_CRT   0x40000000u   // 模拟 C 键：开关复古 CRT 滤镜
 
@@ -46,7 +47,7 @@ static struct
 	Uint64 qwStart;
 	int    iSlot;
 	int    nKeys;
-	struct { DWORD dwKey; Uint64 qwEvery, qwFrom, qwTo, qwNext; BOOL fHeld; } rgKeys[12];
+	struct { DWORD dwKey; Uint64 qwEvery, qwFrom, qwTo, qwNext; BOOL fHeld; } rgKeys[AUTO_MAX_KEYS];
 	int    nShots, iNextShot;
 	Uint64 rgShotAt[AUTO_MAX_SHOTS];
 	char   rgszShot[AUTO_MAX_SHOTS][PAL_MAX_PATH];
@@ -93,7 +94,7 @@ PAL_AutoInit(
 	if ((s = SDL_getenv("SDLPAL_AUTO_KEYS")) != NULL && *s)
 	{
 		const char *p = s;
-		while (*p && gAuto.nKeys < 12)
+		while (*p && gAuto.nKeys < AUTO_MAX_KEYS)
 		{
 			const char *at = SDL_strchr(p, '@'), *end = SDL_strchr(p, ';');
 			DWORD       key = PAL_AutoKeyFromName(p);

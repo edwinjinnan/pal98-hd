@@ -988,6 +988,16 @@ PAL_GetWord(
    if (iNumWord == FXMENU_LABEL_OFF) return L"关";
    if (iNumWord == FXMENU_LABEL_NORMAL) return L"标准";
    if (iNumWord == FXMENU_LABEL_STRONG) return L"强";
+   if (iNumWord == SYSMENU_LABEL_CHEAT) return L"金手指";
+   if (iNumWord == CHEAT_LABEL_INVINCIBLE) return L"无敌";
+   if (iNumWord == CHEAT_LABEL_ONEHIT) return L"一击必杀";
+   if (iNumWord == CHEAT_LABEL_NOCHASE) return L"怪物不追";
+   if (iNumWord == CHEAT_LABEL_TRIPLEEXP) return L"经验三倍";
+   if (iNumWord == CHEAT_LABEL_NOCLIP) return L"穿墙";
+   if (iNumWord == CHEAT_LABEL_MONEY) return L"加五万钱";
+   if (iNumWord == CHEAT_LABEL_HEAL) return L"全员回满";
+   if (iNumWord == CHEAT_LABEL_ITEMS) return L"百宝囊";
+   if (iNumWord == CHEAT_LABEL_MAGIC) return L"学会全部仙术";
    return (iNumWord >= g_TextLib.nWords || !g_TextLib.lpWordBuf[iNumWord]) ? L"" : g_TextLib.lpWordBuf[iNumWord];
 }
 

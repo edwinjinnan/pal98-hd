@@ -76,6 +76,16 @@
 #define FXMENU_LABEL_OFF                   0x7F04   // 「关」
 #define FXMENU_LABEL_NORMAL                0x7F05   // 「标准」
 #define FXMENU_LABEL_STRONG                0x7F06   // 「强」
+#define SYSMENU_LABEL_CHEAT                0x7F10   // 「金手指」（2026-12-12）
+#define CHEAT_LABEL_INVINCIBLE             0x7F11   // 「无敌」
+#define CHEAT_LABEL_ONEHIT                 0x7F12   // 「一击必杀」
+#define CHEAT_LABEL_NOCHASE                0x7F13   // 「怪物不追」
+#define CHEAT_LABEL_TRIPLEEXP              0x7F14   // 「经验三倍」
+#define CHEAT_LABEL_NOCLIP                 0x7F15   // 「穿墙」
+#define CHEAT_LABEL_MONEY                  0x7F16   // 「加五万钱」
+#define CHEAT_LABEL_HEAL                   0x7F17   // 「全员回满」
+#define CHEAT_LABEL_ITEMS                  0x7F18   // 「百宝囊」
+#define CHEAT_LABEL_MAGIC                  0x7F19   // 「学会全部仙术」
 #define SYSMENU_LABEL_LAUNCHSETTING        612
 
 #define BATTLESPEEDMENU_LABEL_1            (SYSMENU_LABEL_BATTLEMODE + 1)
