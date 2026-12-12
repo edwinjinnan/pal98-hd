@@ -203,6 +203,13 @@ PAL_FBPBlitToSurface(
 );
 
 INT
+PAL_FBPBlitToSurfaceEx(
+   LPBYTE            lpBitmapFBP,
+   SDL_Surface      *lpDstSurface,
+   BOOL              fClampEdges
+);
+
+INT
 PAL_RLEGetWidth(
    LPCBITMAPRLE      lpBitmapRLE
 );

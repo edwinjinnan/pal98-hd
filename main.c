@@ -275,10 +275,10 @@ PAL_SplashScreen(
    //
    PAL_MKFReadChunk(buf, 320 * 200, BITMAPNUM_SPLASH_UP, gpGlobals->f.fpFBP);
    Decompress(buf, buf2, 320 * 200);
-   PAL_FBPBlitToSurface(buf2, lpBitmapUp);
+   PAL_FBPBlitToSurfaceEx(buf2, lpBitmapUp, FALSE);   // 满屏画布：图在安全区，四周黑
    PAL_MKFReadChunk(buf, 320 * 200, BITMAPNUM_SPLASH_DOWN, gpGlobals->f.fpFBP);
    Decompress(buf, buf2, 320 * 200);
-   PAL_FBPBlitToSurface(buf2, lpBitmapDown);
+   PAL_FBPBlitToSurfaceEx(buf2, lpBitmapDown, FALSE);
    PAL_MKFReadChunk(buf, 32000, SPRITENUM_SPLASH_TITLE, gpGlobals->f.fpMGO);
    Decompress(buf, buf2, 32000);
    lpBitmapTitle = (LPBITMAPRLE)PAL_SpriteGetFrame(buf2, 0);
@@ -402,6 +402,7 @@ PAL_SplashScreen(
       }
 
       PAL_RLEBlitToSurface(lpBitmapTitle, gpScreen, PAL_XY(255, 10));
+      VIDEO_FillOutsideSafeArea(gpScreen, 0);   // 满屏画布：白鹤飞出安全区的部分也盖黑，四周保持黑
       VIDEO_UpdateScreen(NULL);
 
       //
@@ -557,8 +558,11 @@ main(
    //
    // Show the trademark screen and splash screen
    //
-   PAL_TrademarkScreen();
-   PAL_SplashScreen();
+   if (!PAL_AutoSkipIntro())
+   {
+      // 软星商标片头（1.avi / RNG 6）不播（用户要求，2026-12-11），直接进仙剑开场
+      PAL_SplashScreen();
+   }
 
    //
    // Run the main game routine

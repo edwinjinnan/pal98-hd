@@ -49,6 +49,41 @@ extern SDL_Surface *gpScreenBak;
 extern volatile BOOL g_bRenderPaused;
 extern volatile BOOL g_bAppInBackground;
 
+//
+// 自适应满屏：画布（原版像素）W x H 按屏幕比例在启动时定好，16:10 时就是原版的 320x200。
+// 游戏逻辑、脚本、菜单的坐标都还是 320x200 的「安全区」坐标，安全区居中放在画布里。
+// 画到画布尺寸表面（gpScreen、gpScreenBak、战斗缓冲等）的坐标类入口（RLE 精灵、字、矩形填充、
+// 带矩形的复制、局部上屏）统一加上当前原点；原点默认是安全区左上角，场景地图这种按整画布画的
+// 用 PAL_PushOrigin(0, 0) / PAL_PopOrigin() 包起来。
+//
+#define PAL_SAFE_WIDTH   320
+#define PAL_SAFE_HEIGHT  200
+
+extern int g_iCanvasW, g_iCanvasH;     // 画布尺寸
+extern int g_iSafeX, g_iSafeY;         // 安全区左上角在画布上的位置
+
+VOID PAL_PushOrigin(int x, int y);
+VOID PAL_PopOrigin(VOID);
+int  PAL_OriginX(VOID);
+int  PAL_OriginY(VOID);
+
+BOOL
+VIDEO_IsCanvasSurface(
+   const SDL_Surface *lpSurface
+);
+
+DWORD
+VIDEO_OriginPos(
+   const SDL_Surface *lpSurface,
+   DWORD              pos           // PAL_POS
+);
+
+VOID
+VIDEO_FillOutsideSafeArea(
+   SDL_Surface    *lpSurface,
+   BYTE            bColor
+);
+
 #if PAL_HAS_GLSL
 void Filter_StepParamSlot(int step);
 void Filter_StepCurrentParam(int step);
@@ -133,7 +168,17 @@ VIDEO_ChangeDepth(
 );
 
 VOID
+VIDEO_CaptureNextFrame(
+   const char *pszPath
+);
+
+VOID
 VIDEO_SaveScreenshot(
+   VOID
+);
+
+VOID
+VIDEO_PumpShake(
    VOID
 );
 
@@ -188,6 +233,13 @@ VIDEO_UpdateSurfacePalette(
 VOID
 VIDEO_DrawSurfaceToScreen(
     SDL_Surface    *pSurface
+);
+
+VOID
+VIDEO_DrawVideoFrame(
+    SDL_Surface    *pSurface,
+    LPCSTR          lpszAvi,
+    int             iFrame
 );
 
 VOID

@@ -149,6 +149,7 @@ PAL_LoadMap(
    // Done.
    //
    map->iMapNum = iMapNum;
+   map->iTileSpriteSize = size;
 
    return map;
 }

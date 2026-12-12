@@ -51,6 +51,243 @@ static struct RenderBackend {
 // The real screen surface
 SDL_Surface       *gpScreenReal       = NULL;
 
+// 自适应满屏：画布尺寸与安全区位置（见 video.h）。启动时定好；16:10 为 320x200、安全区在 (0, 0)。
+int g_iCanvasW = PAL_SAFE_WIDTH, g_iCanvasH = PAL_SAFE_HEIGHT;
+int g_iSafeX = 0, g_iSafeY = 0;
+static Uint64 s_qwVideoFrame = 0;   // 最近一次视频（AVI）帧直接上屏的时间
+
+#define MAX_ORIGINS 8
+static int g_rgOrigin[MAX_ORIGINS][2];
+static int g_nOrigin = 0;               // 栈空时原点就是安全区左上角
+
+VOID
+PAL_PushOrigin(
+   int x,
+   int y
+)
+{
+   if (g_nOrigin < MAX_ORIGINS)
+   {
+      g_rgOrigin[g_nOrigin][0] = x;
+      g_rgOrigin[g_nOrigin][1] = y;
+   }
+   g_nOrigin++;
+}
+
+VOID
+PAL_PopOrigin(
+   VOID
+)
+{
+   if (g_nOrigin > 0) g_nOrigin--;
+}
+
+int
+PAL_OriginX(
+   VOID
+)
+{
+   return (g_nOrigin > 0) ? g_rgOrigin[SDL_min(g_nOrigin, MAX_ORIGINS) - 1][0] : g_iSafeX;
+}
+
+int
+PAL_OriginY(
+   VOID
+)
+{
+   return (g_nOrigin > 0) ? g_rgOrigin[SDL_min(g_nOrigin, MAX_ORIGINS) - 1][1] : g_iSafeY;
+}
+
+BOOL
+VIDEO_IsCanvasSurface(
+   const SDL_Surface *lpSurface
+)
+/*++
+  画布尺寸的表面（屏幕、备份屏幕、战斗缓冲、按屏幕建的临时表面）：坐标按安全区给，要加原点。
+--*/
+{
+   return lpSurface != NULL && lpSurface->w == g_iCanvasW && lpSurface->h == g_iCanvasH;
+}
+
+DWORD
+VIDEO_OriginPos(
+   const SDL_Surface *lpSurface,
+   DWORD              pos
+)
+{
+   if (VIDEO_IsCanvasSurface(lpSurface) && (PAL_OriginX() != 0 || PAL_OriginY() != 0))
+   {
+      return PAL_XY(PAL_X(pos) + PAL_OriginX(), PAL_Y(pos) + PAL_OriginY());
+   }
+   return pos;
+}
+
+static const SDL_Rect *
+VIDEO_OriginRect(
+   const SDL_Surface *lpSurface,
+   const SDL_Rect    *lpRect,
+   SDL_Rect          *lpBuf
+)
+/*++
+  画到/取自画布尺寸表面的矩形加上原点；别的表面、NULL（整面）原样返回。
+--*/
+{
+   if (lpRect == NULL || !VIDEO_IsCanvasSurface(lpSurface) || (PAL_OriginX() == 0 && PAL_OriginY() == 0))
+   {
+      return lpRect;
+   }
+   *lpBuf = *lpRect;
+   lpBuf->x += PAL_OriginX();
+   lpBuf->y += PAL_OriginY();
+   return lpBuf;
+}
+
+VOID
+VIDEO_FillOutsideSafeArea(
+   SDL_Surface    *lpSurface,
+   BYTE            bColor
+)
+/*++
+  把安全区以外的部分填成一种颜色（过场、片尾、开场「四周黑」）。画布就是安全区时什么也不做。
+--*/
+{
+   SDL_Rect rgBand[4];
+   int      i, sx = g_iSafeX, sy = g_iSafeY;
+
+   if (!VIDEO_IsCanvasSurface(lpSurface) || (g_iCanvasW == PAL_SAFE_WIDTH && g_iCanvasH == PAL_SAFE_HEIGHT))
+   {
+      return;
+   }
+   rgBand[0].x = 0; rgBand[0].y = 0; rgBand[0].w = g_iCanvasW; rgBand[0].h = sy;
+   rgBand[1].x = 0; rgBand[1].y = sy + PAL_SAFE_HEIGHT; rgBand[1].w = g_iCanvasW; rgBand[1].h = g_iCanvasH - sy - PAL_SAFE_HEIGHT;
+   rgBand[2].x = 0; rgBand[2].y = sy; rgBand[2].w = sx; rgBand[2].h = PAL_SAFE_HEIGHT;
+   rgBand[3].x = sx + PAL_SAFE_WIDTH; rgBand[3].y = sy; rgBand[3].w = g_iCanvasW - sx - PAL_SAFE_WIDTH; rgBand[3].h = PAL_SAFE_HEIGHT;
+   PAL_PushOrigin(0, 0);
+   for (i = 0; i < 4; i++)
+   {
+      if (rgBand[i].w > 0 && rgBand[i].h > 0)
+      {
+         VIDEO_FillRect(lpSurface, &rgBand[i], bColor);
+      }
+   }
+   PAL_PopOrigin();
+}
+
+static VOID
+VIDEO_ChooseCanvas(
+   VOID
+)
+/*++
+  按屏幕比例定画布：W = max(320, round(200 x 屏宽 / 屏高))，H = max(200, round(320 x 屏高 / 屏宽))，取偶数。
+  屏幕比例取自窗口大小（全屏时取桌面分辨率）；环境变量 SDLPAL_ASPECT=宽:高 强制指定（测试用，
+  非全屏时窗口宽度也按它改）。
+--*/
+{
+   double      sw = gConfig.dwScreenWidth, sh = gConfig.dwScreenHeight;
+   const char *pszAspect = SDL_getenv("SDLPAL_ASPECT");
+   double      aw = 0, ah = 0;
+
+   if (pszAspect != NULL && SDL_sscanf(pszAspect, "%lf:%lf", &aw, &ah) == 2 && aw > 0 && ah > 0)   // 可写小数，如 19.5:9
+   {
+      sw = aw;
+      sh = ah;
+      if (!gConfig.fFullScreen && gConfig.dwScreenHeight > 0)
+      {
+         gConfig.dwScreenWidth = (DWORD)((double)gConfig.dwScreenHeight * aw / ah + 0.5);
+      }
+   }
+#if SDL_VERSION_ATLEAST(3,0,0)
+   else if (gConfig.fFullScreen)
+   {
+      const SDL_DisplayMode *pMode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+      if (pMode != NULL && pMode->w > 0 && pMode->h > 0)
+      {
+         sw = pMode->w;
+         sh = pMode->h;
+      }
+   }
+#endif
+
+#if defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_ANDROID)
+   //
+   // 手机 / 平板只横屏玩：启动时系统可能还报竖屏尺寸（iPhone 390x844），按横屏算画布
+   //
+   if (sh > sw)
+   {
+      double t = sw; sw = sh; sh = t;
+   }
+#endif
+   if (sw > 0 && sh > 0)
+   {
+      g_iCanvasW = SDL_max(PAL_SAFE_WIDTH, 2 * (int)SDL_floor(PAL_SAFE_HEIGHT * sw / sh / 2.0 + 0.5));
+      g_iCanvasH = SDL_max(PAL_SAFE_HEIGHT, 2 * (int)SDL_floor(PAL_SAFE_WIDTH * sh / sw / 2.0 + 0.5));
+      g_iCanvasW = SDL_min(g_iCanvasW, 1024);   // 极端比例封顶（约 5:1）；整行缓冲按 1024 留
+      g_iCanvasH = SDL_min(g_iCanvasH, 1024);
+   }
+   g_iSafeX = (g_iCanvasW - PAL_SAFE_WIDTH) / 2;
+   g_iSafeY = (g_iCanvasH - PAL_SAFE_HEIGHT) / 2;
+   UTIL_LogOutput(LOGLEVEL_WARNING, "[WS] canvas %dx%d, safe area at %d,%d (screen %.0fx%.0f)\n",
+      g_iCanvasW, g_iCanvasH, g_iSafeX, g_iSafeY, sw, sh);
+}
+
+#if PAL_HAS_SDL_GPU && SDL_VERSION_ATLEAST(3,0,0)
+static SDL_Surface *
+VIDEO_MakeTouchMenuButton(
+   VOID
+)
+{
+   int          ww = 16, wh = 10, W, H, x, y;
+   float        cx, cy, r;
+   SDL_Surface *p;
+   if (gpWindow) SDL_GetWindowSize(gpWindow, &ww, &wh);
+   if (ww < wh) { int t = ww; ww = wh; wh = t; }     // 横屏
+   H = 480; W = (int)(H * (float)ww / wh + 0.5f);
+   p = SDL_CreateSurface(W, H, SDL_PIXELFORMAT_RGBA32);
+   if (p == NULL) return NULL;
+   SDL_memset(p->pixels, 0, p->pitch * H);
+   r = H * 0.045f; cx = W - r * 2.0f; cy = r * 2.0f;
+   for (y = 0; y < H * 0.2f; y++)
+   {
+      Uint8 *row = (Uint8 *)p->pixels + y * p->pitch;
+      for (x = (int)(W * 0.8f); x < W; x++)
+      {
+         float dx = x + 0.5f - cx, dy = y + 0.5f - cy, d = SDL_sqrtf(dx * dx + dy * dy);
+         float disk = SDL_clamp(r - d + 0.5f, 0.0f, 1.0f);                 // 圆底
+         float ring = SDL_clamp(1.2f - SDL_fabsf(d - r + 0.8f), 0.0f, 1.0f); // 金色细边
+         float bars = 0;
+         int   k;
+         for (k = -1; k <= 1; k++)                                          // 三道横线
+         {
+            float by = cy + k * r * 0.36f;
+            if (SDL_fabsf(dx) < r * 0.48f) bars = SDL_max(bars, SDL_clamp(r * 0.07f - SDL_fabsf(y + 0.5f - by) + 0.5f, 0.0f, 1.0f));
+         }
+         {
+            float a = disk * 0.55f;
+            float cr = 20, cg = 22, cb = 34;
+            cr = cr * (1 - ring) + 205 * ring; cg = cg * (1 - ring) + 182 * ring; cb = cb * (1 - ring) + 138 * ring;
+            cr = cr * (1 - bars) + 240 * bars; cg = cg * (1 - bars) + 228 * bars; cb = cb * (1 - bars) + 200 * bars;
+            a = SDL_max(a, SDL_max(ring * disk, bars) * 0.9f);
+            row[x * 4 + 0] = (Uint8)cr; row[x * 4 + 1] = (Uint8)cg; row[x * 4 + 2] = (Uint8)cb; row[x * 4 + 3] = (Uint8)(a * 255);
+         }
+      }
+   }
+   return p;
+}
+#endif
+
+static VOID
+VIDEO_ResetCanvas(
+   VOID
+)
+/*++
+  不走 GPU（SDL 渲染器、软件）时画布固定 320x200，和原版一样。
+--*/
+{
+   g_iCanvasW = PAL_SAFE_WIDTH;
+   g_iCanvasH = PAL_SAFE_HEIGHT;
+   g_iSafeX = g_iSafeY = 0;
+}
+
 volatile BOOL g_bRenderPaused = FALSE;
 
 // Menus also set g_bRenderPaused while they draw, so that alone does not mean this.
@@ -253,7 +490,17 @@ VIDEO_Startup(
    // The GLSL backend is built on OpenGL, so it keeps using the SDL renderer. So does
    // any system where SDL_GPU cannot start.
    //
+   // 满屏画布只在 GPU 路径上有：GPU 的纹理按画布尺寸建，所以先定画布。
+   //
+   if (gConfig.fEnableGPU && !gConfig.fEnableGLSL && bScaleScreen)
+   {
+      VIDEO_ChooseCanvas();
+   }
    gfUseGPU = gConfig.fEnableGPU && !gConfig.fEnableGLSL && bScaleScreen && VIDEO_GPU_Init();
+   if (!gfUseGPU)
+   {
+      VIDEO_ResetCanvas();
+   }
 #endif
 
    //
@@ -261,6 +508,9 @@ VIDEO_Startup(
    //
    if (gpWindow == NULL)
 #if SDL_VERSION_ATLEAST(3,0,0)
+#if defined(SDL_PLATFORM_IOS)
+       SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");   // 手机：底部横条变淡、第一下滑动不触发回桌面
+#endif
        gpWindow = SDL_CreateWindow("Pal", gConfig.dwScreenWidth, gConfig.dwScreenHeight, PAL_VIDEO_INIT_FLAGS);
    //TODO: Figure Whether Borderless Support Needed?
 #else
@@ -270,6 +520,7 @@ VIDEO_Startup(
 
    if (gpWindow == NULL)
    {
+      UTIL_LogOutput(LOGLEVEL_ERROR, "SDL_CreateWindow failed: %s\n", SDL_GetError());
       return -1;
    }
 
@@ -282,8 +533,8 @@ VIDEO_Startup(
 #if PAL_HAS_SDL_GPU
    if (gfUseGPU && VIDEO_GPU_ClaimWindow(gpWindow))
    {
-      gpScreen = VIDEO_GPU_CreateSurface(320, 200);
-      gpScreenBak = VIDEO_GPU_CreateSurface(320, 200);
+      gpScreen = VIDEO_GPU_CreateSurface(g_iCanvasW, g_iCanvasH);
+      gpScreenBak = VIDEO_GPU_CreateSurface(g_iCanvasW, g_iCanvasH);
 
       if (gpScreen != NULL && gpScreenBak != NULL)
       {
@@ -304,6 +555,10 @@ VIDEO_Startup(
    else
    {
       gfUseGPU = FALSE;
+   }
+   if (!gfUseGPU)
+   {
+      VIDEO_ResetCanvas();
    }
 #endif
 
@@ -350,7 +605,7 @@ VIDEO_Startup(
       //
       // The screen is on the GPU, and this one only says what size it is.
       //
-      gpScreenReal = SDL_CreateRGBSurfaceFrom(NULL, 320, 200, 32, 320 * 4,
+      gpScreenReal = SDL_CreateRGBSurfaceFrom(NULL, g_iCanvasW, g_iCanvasH, 32, g_iCanvasW * 4,
                                               0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
    }
    else
@@ -422,7 +677,13 @@ VIDEO_Startup(
 #if PAL_HAS_SDL_GPU
          if (gfUseGPU)
          {
-            VIDEO_GPU_SetOverlay(overlay, TOUCHOVERLAY_ALPHAMOD);
+            //
+            // 原生触屏（input.c PAL_ModernTouch）不用老的虚拟方向键图：只画右上角一个圆形菜单钮
+            // （三道横线），位置和触屏判定区一致（窗口右侧 10%、上方 16% 内）。按窗口比例生成，铺满视口不变形。
+            //
+            SDL_Surface *pBtn = VIDEO_MakeTouchMenuButton();
+            VIDEO_GPU_SetOverlay(pBtn ? pBtn : overlay, pBtn ? 255 : TOUCHOVERLAY_ALPHAMOD);
+            if (pBtn) SDL_DestroySurface(pBtn);
          }
          else
 #endif
@@ -688,10 +949,13 @@ VIDEO_UpdateScreen(
 
 --*/
 {
-   SDL_Rect        srcrect, dstrect;
+   SDL_Rect        srcrect, dstrect, originRect;
    short           offset = 240 - 200;
    short           screenRealHeight = gpScreenReal->h;
    short           screenRealY = 0;
+   BOOL            fHDShake = FALSE;
+
+   lpRect = VIDEO_OriginRect(gpScreen, lpRect, &originRect);   // 安全区坐标 -> 画布坐标
 
 #if SDL_VERSION_ATLEAST(2,0,0)
    if (g_bRenderPaused)
@@ -715,6 +979,19 @@ VIDEO_UpdateScreen(
       screenRealY = offset / 2;
    }
 
+#if PAL_HAS_SDL_GPU
+   //
+   // 高清画面下不用原版那种整屏上下错位：改成给高清层加震屏能量（随机方向、逐渐衰减，界面不跟着晃），
+   // 力度受「特效强度」控制，关掉就不震。原版画面照原版。
+   //
+   if (lpRect == NULL && g_wShakeTime != 0 && gfUseGPU && VIDEO_HD_Shown())
+   {
+      VIDEO_HD_Shake(SDL_min(1.0f, 0.2f + 0.2f * g_wShakeLevel));
+      g_wShakeTime--;
+      fHDShake = TRUE;
+   }
+#endif
+
    if (lpRect != NULL)
    {
       dstrect.x = (SHORT)((INT)(lpRect->x) * gpScreenReal->w / gpScreen->w);
@@ -724,20 +1001,20 @@ VIDEO_UpdateScreen(
 
       VIDEO_BlitToScreenReal(gpScreen, (SDL_Rect *)lpRect, &dstrect);
    }
-   else if (g_wShakeTime != 0)
+   else if (g_wShakeTime != 0 && !fHDShake)
    {
       //
       // Shake the screen
       //
       srcrect.x = 0;
       srcrect.y = 0;
-      srcrect.w = 320;
-      srcrect.h = 200 - g_wShakeLevel;
+      srcrect.w = gpScreen->w;
+      srcrect.h = gpScreen->h - g_wShakeLevel;
 
       dstrect.x = 0;
       dstrect.y = screenRealY;
-      dstrect.w = 320 * gpScreenReal->w / gpScreen->w;
-      dstrect.h = (200 - g_wShakeLevel) * screenRealHeight / gpScreen->h;
+      dstrect.w = gpScreen->w * gpScreenReal->w / gpScreen->w;
+      dstrect.h = (gpScreen->h - g_wShakeLevel) * screenRealHeight / gpScreen->h;
 
       if (g_wShakeTime & 1)
       {
@@ -822,13 +1099,15 @@ VIDEO_SetPalette(
 
    rect.x = 0;
    rect.y = 0;
-   rect.w = 320;
-   rect.h = 200;
+   rect.w = gpScreen->w;
+   rect.h = gpScreen->h;
 
+   PAL_PushOrigin(0, 0);   // 整个画布
 #if PAL_HAS_SDL_GPU
    if (gfUseGPU && !VIDEO_GPU_OnSetPalette(rgPalette))
    {
       VIDEO_UpdateScreen(&rect);
+      PAL_PopOrigin();
       return;
    }
 #endif
@@ -848,6 +1127,7 @@ VIDEO_SetPalette(
    SDL_SetSurfaceColorMod(gpScreenBak, 0xFF, 0xFF, 0xFF);
 
    VIDEO_UpdateScreen(&rect);
+   PAL_PopOrigin();
 #else
    SDL_SetPalette(gpScreen, SDL_LOGPAL | SDL_PHYSPAL, rgPalette, 0, 256);
    SDL_SetPalette(gpScreenBak, SDL_LOGPAL | SDL_PHYSPAL, rgPalette, 0, 256);
@@ -900,8 +1180,10 @@ VIDEO_SetPaletteFade(
 #if PAL_HAS_SDL_GPU
    if (gfUseGPU && VIDEO_GPU_SetPaletteFade(iMode, rgPalette, rgPaletteTo, iStep, bColor))
    {
-      SDL_Rect rect = { 0, 0, 320, 200 };
+      SDL_Rect rect = { 0, 0, gpScreen->w, gpScreen->h };
+      PAL_PushOrigin(0, 0);   // 整个画布
       VIDEO_UpdateScreen(&rect);
+      PAL_PopOrigin();
       return TRUE;
    }
 #endif
@@ -936,6 +1218,10 @@ VIDEO_Blit(
 
 --*/
 {
+   SDL_Rect srcBuf, dstBuf;
+
+   lpSrcRect = VIDEO_OriginRect(lpSrc, lpSrcRect, &srcBuf);
+   lpDstRect = VIDEO_OriginRect(lpDst, lpDstRect, &dstBuf);
    if (!VIDEO_GPU_Blit(lpSrc, lpSrcRect, lpDst, lpDstRect))
    {
       //
@@ -976,6 +1262,9 @@ VIDEO_FillRect(
 
 --*/
 {
+   SDL_Rect rectBuf;
+
+   lpRect = VIDEO_OriginRect(lpDst, lpRect, &rectBuf);
    if (!VIDEO_GPU_Fill(lpDst, lpRect, bColor))
    {
       SDL_FillRect(lpDst, (SDL_Rect *)lpRect, bColor);
@@ -1041,10 +1330,12 @@ VIDEO_Resize(
 
    rect.x = 0;
    rect.y = 0;
-   rect.w = 320;
-   rect.h = 200;
+   rect.w = gpScreen->w;
+   rect.h = gpScreen->h;
 
+   PAL_PushOrigin(0, 0);   // 整个画布
    VIDEO_UpdateScreen(&rect);
+   PAL_PopOrigin();
 #else
    DWORD                    flags;
    PAL_LARGE SDL_Color      palette[256];
@@ -1301,6 +1592,28 @@ VIDEO_ChangeDepth(
 }
 
 VOID
+VIDEO_CaptureNextFrame(
+   const char *pszPath
+)
+/*++
+  Purpose:
+
+    在下一次呈现后把玩家看到的整帧存成 BMP（高清层开启时是高清帧）。供自动截图使用，
+    只在 GPU 渲染时有效。
+
+--*/
+{
+   if (gfUseGPU)
+   {
+      VIDEO_GPU_RequestCapture(pszPath);
+   }
+   else
+   {
+      UTIL_LogOutput(LOGLEVEL_ERROR, "VIDEO_CaptureNextFrame needs EnableGPU=1\n");
+   }
+}
+
+VOID
 VIDEO_SaveScreenshot(
    VOID
 )
@@ -1342,7 +1655,7 @@ VIDEO_SaveScreenshot(
 		// The screen is on the GPU, so the file gets a copy of its own. Palette fades on the
 		// GPU leave the palette behind, so this first has to work out where it is now.
 		//
-		SDL_Surface *pCopy = SDL_CreateSurface(320, 200, SDL_PIXELFORMAT_INDEX8);
+		SDL_Surface *pCopy = SDL_CreateSurface(gpScreen->w, gpScreen->h, SDL_PIXELFORMAT_INDEX8);
 
 		if (pCopy != NULL)
 		{
@@ -1361,6 +1674,29 @@ VIDEO_SaveScreenshot(
 	SDL_SaveBMP(gpScreen, PAL_CombinePath(0, gConfig.pszSavePath, filename));
 #else
 	SDL_SaveBMP(gpScreenReal, PAL_CombinePath(0, gConfig.pszSavePath, filename));
+#endif
+}
+
+VOID
+VIDEO_PumpShake(
+   VOID
+)
+/*++
+  事件循环每轮调一次：高清震屏还在晃时，游戏哪怕停着不画，也按约 60 帧/秒把当前画面再出一遍，
+  让震动照常衰减、最后归位。
+--*/
+{
+#if PAL_HAS_SDL_GPU && SDL_VERSION_ATLEAST(2,0,0)
+   static Uint64 s_qwLast = 0;
+   Uint64        now;
+
+   if (!gfUseGPU || g_bRenderPaused) return;
+   // 截图补帧：视频（AVI）播放中不补（帧由视频自己上屏，补帧会把游戏画面闪出来）
+   if (!VIDEO_HD_ShakeActive() && !(VIDEO_HD_CapturePending() && SDL_GetTicks() - s_qwVideoFrame > 500)) return;
+   now = SDL_GetTicks();
+   if (now - s_qwLast < 16) return;
+   s_qwLast = now;
+   VIDEO_ShowFrame();
 #endif
 }
 
@@ -1593,6 +1929,20 @@ VIDEO_FadeScreen(
          //
          // Draw the backup buffer to the screen
          //
+#if PAL_HAS_SDL_GPU
+         if (g_wShakeTime != 0 && gfUseGPU && VIDEO_HD_Shown())
+         {
+            VIDEO_HD_Shake(SDL_min(1.0f, 0.2f + 0.2f * g_wShakeLevel));   // 高清画面走新震屏，见 VIDEO_UpdateScreen
+            g_wShakeTime--;
+            dstrect.x = 0;
+            dstrect.y = screenRealY;
+            dstrect.w = gpScreenReal->w;
+            dstrect.h = screenRealHeight;
+            VIDEO_BlitToScreenReal(gpScreenBak, NULL, &dstrect);
+            VIDEO_ShowFrame();
+         }
+         else
+#endif
          if (g_wShakeTime != 0)
          {
             //
@@ -1602,13 +1952,13 @@ VIDEO_FadeScreen(
 
             srcrect.x = 0;
             srcrect.y = 0;
-            srcrect.w = 320;
-            srcrect.h = 200 - g_wShakeLevel;
+            srcrect.w = gpScreen->w;
+            srcrect.h = gpScreen->h - g_wShakeLevel;
 
             dstrect.x = 0;
             dstrect.y = screenRealY;
-            dstrect.w = 320 * gpScreenReal->w / gpScreen->w;
-            dstrect.h = (200 - g_wShakeLevel) * screenRealHeight / gpScreen->h;
+            dstrect.w = gpScreen->w * gpScreenReal->w / gpScreen->w;
+            dstrect.h = (gpScreen->h - g_wShakeLevel) * screenRealHeight / gpScreen->h;
 
             if (g_wShakeTime & 1)
             {
@@ -1845,6 +2195,183 @@ VIDEO_UpdateSurfacePalette(
 #endif
 }
 
+#if PAL_HAS_SDL_GPU && SDL_VERSION_ATLEAST(2, 0, 0)
+static SDL_Surface *
+VIDEO_AmbientCompose(
+   SDL_Surface    *pSurface
+)
+/*++
+  AVI 帧（288x180，16:10）直接上屏时会被拉伸到画布比例（iPhone 上横向胖 1.35 倍）。
+  画布不是 320x200 时，在 CPU 上拼一张「画布比例」的图：帧按原比例缩放进安全区居中，
+  四周用画面镜像延伸 + 模糊 + 越远越暗铺满（与过场 RNG 的 present_hd.frag u_amb 同一思路）。
+  分辨率按安全区 2 倍（640x400），帧双线性放大。返回内部缓存的表面；不需要时返回 NULL。
+--*/
+{
+   static SDL_Surface *pOut = NULL, *pTmp = NULL;
+   static Uint32      *pAcc = NULL;
+   const int           K = 2;
+   int                 W = g_iCanvasW * K, H = g_iCanvasH * K;
+   int                 SH = PAL_SAFE_HEIGHT * K;
+   int                 x, y, fw, fh, fx, fy, R;
+   SDL_Surface        *pSrc;
+
+   if (g_iCanvasW == PAL_SAFE_WIDTH && g_iCanvasH == PAL_SAFE_HEIGHT) return NULL;
+   if (pOut == NULL || pOut->w != W || pOut->h != H)
+   {
+      if (pOut) SDL_DestroySurface(pOut);
+      if (pTmp) SDL_DestroySurface(pTmp);
+      pOut = SDL_CreateSurface(W, H, SDL_PIXELFORMAT_XRGB8888);
+      pTmp = SDL_CreateSurface(W, H, SDL_PIXELFORMAT_XRGB8888);
+      SDL_free(pAcc);
+      pAcc = (Uint32 *)SDL_malloc(sizeof(Uint32) * 3 * (W + 1) * 2);
+      if (!pOut || !pTmp || !pAcc) return NULL;
+   }
+   pSrc = SDL_ConvertSurface(pSurface, SDL_PIXELFORMAT_XRGB8888);
+   if (pSrc == NULL) return NULL;
+
+   //
+   // 帧在安全区里按原比例最大化居中
+   //
+   //
+   // 用户要真满屏（2026-12-11）：帧等比放大到盖满整张画布、居中裁掉溢出（不再按安全区放、四周模糊铺底）。
+   // 这样帧覆盖全部像素，下面的镜像模糊分支不会被走到；保留它以防帧比例特殊时有缝。
+   //
+   if (pSrc->w * H < pSrc->h * W) { fw = W; fh = (W * pSrc->h + pSrc->w - 1) / pSrc->w; }
+   else { fh = H; fw = (H * pSrc->w + pSrc->h - 1) / pSrc->h; }
+   fx = (W - fw) / 2;
+   fy = (H - fh) / 2;
+
+   //
+   // 1. 整张画布：每个像素镜像回帧内取色（双线性），先写到 pTmp
+   //
+   for (y = 0; y < H; y++)
+   {
+      Uint32 *row = (Uint32 *)((Uint8 *)pTmp->pixels + y * pTmp->pitch);
+      int     my = y < fy ? fy + (fy - y) * 85 / 100 : (y >= fy + fh ? fy + fh - 1 - (y - (fy + fh)) * 85 / 100 : y);
+      if (my < fy) my = fy;
+      if (my > fy + fh - 1) my = fy + fh - 1;
+      for (x = 0; x < W; x++)
+      {
+         int    mx = x < fx ? fx + (fx - x) * 85 / 100 : (x >= fx + fw ? fx + fw - 1 - (x - (fx + fw)) * 85 / 100 : x);
+         float  u, v;
+         int    u0, v0, u1, v1, c;
+         float  du, dv;
+         Uint32 p00, p01, p10, p11, out = 0;
+         if (mx < fx) mx = fx;
+         if (mx > fx + fw - 1) mx = fx + fw - 1;
+         u = ((mx - fx) + 0.5f) * pSrc->w / fw - 0.5f;
+         v = ((my - fy) + 0.5f) * pSrc->h / fh - 0.5f;
+         if (u < 0) u = 0;
+         if (v < 0) v = 0;
+         u0 = (int)u; v0 = (int)v;
+         u1 = SDL_min(u0 + 1, pSrc->w - 1); v1 = SDL_min(v0 + 1, pSrc->h - 1);
+         du = u - u0; dv = v - v0;
+         p00 = ((Uint32 *)((Uint8 *)pSrc->pixels + v0 * pSrc->pitch))[u0];
+         p01 = ((Uint32 *)((Uint8 *)pSrc->pixels + v0 * pSrc->pitch))[u1];
+         p10 = ((Uint32 *)((Uint8 *)pSrc->pixels + v1 * pSrc->pitch))[u0];
+         p11 = ((Uint32 *)((Uint8 *)pSrc->pixels + v1 * pSrc->pitch))[u1];
+         for (c = 0; c < 24; c += 8)
+         {
+            float a = ((p00 >> c) & 255) * (1 - du) + ((p01 >> c) & 255) * du;
+            float b = ((p10 >> c) & 255) * (1 - du) + ((p11 >> c) & 255) * du;
+            out |= ((Uint32)(a * (1 - dv) + b * dv + 0.5f) & 255) << c;
+         }
+         row[x] = out;
+      }
+   }
+
+   //
+   // 2. 帧外：横、竖两遍滑动平均模糊（半径随画布大小），再按离帧的距离压暗；帧内原样
+   //
+   R = 10 * K;
+   SDL_BlitSurface(pTmp, NULL, pOut, NULL);
+   for (y = 0; y < H; y++)
+   {
+      Uint32 *src = (Uint32 *)((Uint8 *)pTmp->pixels + y * pTmp->pitch);
+      Uint32 *dst = (Uint32 *)((Uint8 *)pOut->pixels + y * pOut->pitch);
+      Uint32  sr = 0, sg = 0, sb = 0;
+      int     n = 2 * R + 1;
+      for (x = -R; x <= R; x++)
+      {
+         Uint32 p = src[SDL_clamp(x, 0, W - 1)];
+         sr += (p >> 16) & 255; sg += (p >> 8) & 255; sb += p & 255;
+      }
+      for (x = 0; x < W; x++)
+      {
+         dst[x] = ((sr / n) << 16) | ((sg / n) << 8) | (sb / n);
+         {
+            Uint32 pa = src[SDL_clamp(x + R + 1, 0, W - 1)], pr = src[SDL_clamp(x - R, 0, W - 1)];
+            sr += ((pa >> 16) & 255) - ((pr >> 16) & 255);
+            sg += ((pa >> 8) & 255) - ((pr >> 8) & 255);
+            sb += (pa & 255) - (pr & 255);
+         }
+      }
+   }
+   for (x = 0; x < W; x++)
+   {
+      Uint32 sr = 0, sg = 0, sb = 0;
+      int    n = 2 * R + 1;
+      for (y = -R; y <= R; y++)
+      {
+         Uint32 p = ((Uint32 *)((Uint8 *)pOut->pixels + SDL_clamp(y, 0, H - 1) * pOut->pitch))[x];
+         sr += (p >> 16) & 255; sg += (p >> 8) & 255; sb += p & 255;
+      }
+      for (y = 0; y < H; y++)
+      {
+         Uint32 *dst = (Uint32 *)((Uint8 *)pTmp->pixels + y * pTmp->pitch);
+         int     ddx = x < fx ? fx - x : (x >= fx + fw ? x - (fx + fw - 1) : 0);
+         int     ddy = y < fy ? fy - y : (y >= fy + fh ? y - (fy + fh - 1) : 0);
+         float   far = SDL_min(1.0f, SDL_sqrtf((float)(ddx * ddx + ddy * ddy)) / (0.45f * SH));
+         float   k = 0.92f + (0.55f - 0.92f) * far * far * (3 - 2 * far);
+         if (ddx == 0 && ddy == 0)
+         {
+            // 帧内：保留第 1 步的清晰像素（pTmp 原样）
+         }
+         else
+         {
+            dst[x] = ((Uint32)(sr / n * k) << 16) | ((Uint32)(sg / n * k) << 8) | (Uint32)(sb / n * k);
+         }
+         {
+            Uint32 pa = ((Uint32 *)((Uint8 *)pOut->pixels + SDL_clamp(y + R + 1, 0, H - 1) * pOut->pitch))[x];
+            Uint32 pr = ((Uint32 *)((Uint8 *)pOut->pixels + SDL_clamp(y - R, 0, H - 1) * pOut->pitch))[x];
+            sr += ((pa >> 16) & 255) - ((pr >> 16) & 255);
+            sg += ((pa >> 8) & 255) - ((pr >> 8) & 255);
+            sb += (pa & 255) - (pr & 255);
+         }
+      }
+   }
+   SDL_DestroySurface(pSrc);
+   return pTmp;
+}
+#endif
+
+VOID
+VIDEO_DrawVideoFrame(
+   SDL_Surface    *pSurface,
+   LPCSTR          lpszAvi,
+   int             iFrame
+)
+/*++
+  视频（AVI）一帧上屏：美术包里有这帧的高清图（avi/<名>/<帧>.jpg）就直接按高清分辨率上屏（已裁成画布比例，
+  不走 VIDEO_AmbientCompose——那里按安全区 2 倍拼图，会把高清帧缩回 640 宽）；没有就照旧放原版帧。
+--*/
+{
+#if PAL_HAS_SDL_GPU && SDL_VERSION_ATLEAST(2, 0, 0)
+   if (gfUseGPU && !g_bRenderPaused && !g_bAppInBackground)
+   {
+      SDL_Surface *pHD = VIDEO_HD_AVIFrame(lpszAvi, iFrame);
+      if (pHD != NULL)
+      {
+         s_qwVideoFrame = SDL_GetTicks();
+         VIDEO_HD_CaptureSurface(pHD);
+         VIDEO_GPU_PresentSurface(pHD);
+         return;
+      }
+   }
+#endif
+   VIDEO_DrawSurfaceToScreen(pSurface);
+}
+
 VOID
 VIDEO_DrawSurfaceToScreen(
     SDL_Surface    *pSurface
@@ -1875,7 +2402,10 @@ VIDEO_DrawSurfaceToScreen(
 #if PAL_HAS_SDL_GPU
    if (gfUseGPU)
    {
-      VIDEO_GPU_PresentSurface(pSurface);
+      SDL_Surface *pAmb = VIDEO_AmbientCompose(pSurface);   // 满屏画布：按比例放进安全区 + 四周铺底
+      s_qwVideoFrame = SDL_GetTicks();
+      VIDEO_HD_CaptureSurface(pAmb ? pAmb : pSurface);
+      VIDEO_GPU_PresentSurface(pAmb ? pAmb : pSurface);
       return;
    }
 #endif

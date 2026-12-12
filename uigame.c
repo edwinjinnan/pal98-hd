@@ -388,6 +388,52 @@ PAL_SwitchMenu(
    return (wReturnValue == MENUITEM_VALUE_CANCELLED) ? fEnabled : ((wReturnValue == 0) ? FALSE : TRUE);
 }
 
+static VOID
+PAL_DisplaySettingsMenu(
+   VOID
+)
+/*++
+  系统菜单「画面设置」子菜单：高清画面开关、复古滤镜开关、特效强度（关 / 标准 / 强）。
+  三项都会存进存档目录的 hd_settings.txt，下次启动沿用。
+--*/
+{
+   LPBOX           lpBox;
+   WORD            wReturnValue;
+   const SDL_Rect  rect = {120, 90, 110, 70};
+   MENUITEM        rgMenuItem[3] = {
+      { 1,   SYSMENU_LABEL_HDVIEW,   TRUE,   PAL_XY(133, 102) },
+      { 2,   SYSMENU_LABEL_CRT,      TRUE,   PAL_XY(133, 120) },
+      { 3,   SYSMENU_LABEL_FX,       TRUE,   PAL_XY(133, 138) },
+   };
+
+   lpBox = PAL_CreateBox(PAL_XY(120, 90), 2, PAL_MenuTextMaxWidth(rgMenuItem, 3) - 1, 0, TRUE);
+   wReturnValue = PAL_ReadMenu(NULL, rgMenuItem, 3, 0, MENUITEM_COLOR);
+   PAL_DeleteBox(lpBox);
+   VIDEO_UpdateScreen(&rect);
+
+   switch (wReturnValue)
+   {
+   case 1:
+      VIDEO_HD_SetShown(PAL_SwitchMenu(VIDEO_HD_Shown()));
+      break;
+
+   case 2:
+      VIDEO_HD_SetCRT(PAL_SwitchMenu(VIDEO_HD_CRT()));
+      break;
+
+   case 3:
+   {
+      WORD wItems[3] = { FXMENU_LABEL_OFF, FXMENU_LABEL_NORMAL, FXMENU_LABEL_STRONG };
+      WORD w = PAL_SelectionMenu(3, VIDEO_HD_FX(), wItems);
+      if (w != MENUITEM_VALUE_CANCELLED)
+      {
+         VIDEO_HD_SetFX(w);
+      }
+      break;
+   }
+   }
+}
+
 #ifndef PAL_CLASSIC
 
 static VOID
@@ -549,9 +595,13 @@ PAL_SystemMenu(
       { 5,      SYSMENU_LABEL_QUIT,          TRUE,     PAL_XY(53, 72 + 72) },
 #if !defined(PAL_CLASSIC)
       { 6,      SYSMENU_LABEL_BATTLEMODE,    TRUE,     PAL_XY(53, 72 + 90) },
+      { 7,      SYSMENU_LABEL_DISPLAY,       TRUE,     PAL_XY(53, 72 + 108) },
+#else
+      { 7,      SYSMENU_LABEL_DISPLAY,       TRUE,     PAL_XY(53, 72 + 90) },
 #endif
    };
-   const int           nSystemMenuItem = sizeof(rgSystemMenuItem) / sizeof(MENUITEM);
+   // 「画面设置」只在装了高清包时出现（放在最后一项）
+   const int           nSystemMenuItem = sizeof(rgSystemMenuItem) / sizeof(MENUITEM) - (VIDEO_HD_Available() ? 0 : 1);
 
    //
    // Create the menu box.
@@ -634,6 +684,13 @@ PAL_SystemMenu(
       // Quit
       //
       PAL_QuitGame();
+      break;
+
+   case 7:
+      //
+      // 画面设置：高清画面 / 复古滤镜 / 特效强度
+      //
+      PAL_DisplaySettingsMenu();
       break;
 
 #if !defined(PAL_CLASSIC)

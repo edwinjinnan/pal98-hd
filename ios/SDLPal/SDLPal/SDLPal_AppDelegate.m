@@ -136,7 +136,10 @@ int sdlpal_main(int argc, char **argv)
     if( getppid() != 1)
         NSLog(@"cache path:%s",cachePath);
     BOOL crashed = [[NSFileManager defaultManager] fileExistsAtPath:[NSString stringWithFormat:@"%s/running", cachePath]];
-    if( gConfig.fLaunchSetting || crashed ) {
+    // pal98-hd：iOS 上用户通常上滑划掉 App，「上次没正常退出」几乎每次都成立；原来据此每次都先弹设置页。
+    // 改成只在配置要求时进设置页（crashed 仅记日志）。
+    if (crashed) NSLog(@"previous run did not exit cleanly");
+    if( gConfig.fLaunchSetting ) {
         self.isInGame = NO;
         
         self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];

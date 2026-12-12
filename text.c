@@ -981,6 +981,13 @@ PAL_GetWord(
 
 --*/
 {
+   if (iNumWord == SYSMENU_LABEL_HDVIEW) return L"高清画面";
+   if (iNumWord == SYSMENU_LABEL_CRT) return L"复古滤镜";
+   if (iNumWord == SYSMENU_LABEL_DISPLAY) return L"画面设置";
+   if (iNumWord == SYSMENU_LABEL_FX) return L"特效强度";
+   if (iNumWord == FXMENU_LABEL_OFF) return L"关";
+   if (iNumWord == FXMENU_LABEL_NORMAL) return L"标准";
+   if (iNumWord == FXMENU_LABEL_STRONG) return L"强";
    return (iNumWord >= g_TextLib.nWords || !g_TextLib.lpWordBuf[iNumWord]) ? L"" : g_TextLib.lpWordBuf[iNumWord];
 }
 
@@ -1081,6 +1088,15 @@ PAL_DrawText(
    BOOL       fUse8x8Font
 )
 {
+    //
+    // 原版单行框（金钱、结算、商店标签、战斗提示）是浅色底，字用黑色 0。现代界面把所有框换成深色半透明底，
+    // 黑字就看不见了：现代界面下黑字一律改用菜单浅字色。
+    //
+    if (bColor == 0 && PAL_ModernUI())
+    {
+       bColor = MENUITEM_COLOR;
+       fShadow = TRUE;
+    }
     PAL_DrawTextUnescape(lpszText, pos, bColor, fShadow, fUpdate, fUse8x8Font, TRUE);
 }
 
@@ -1122,6 +1138,8 @@ PAL_DrawTextUnescape(
 --*/
 {
    SDL_Rect   rect, urect;
+
+   PAL_ModernInkText(PAL_X(pos), PAL_Y(pos), &bColor, &fShadow);   // 国风菜单框里的字改墨色、去阴影
 
    urect.x = rect.x = PAL_X(pos);
    urect.y = rect.y = PAL_Y(pos);
@@ -1204,6 +1222,19 @@ PAL_DialogSetDelayTime(
    g_TextLib.iDelayTime = iDelayTime;
 }
 
+static BOOL g_fModernText = FALSE;   // TEXT_DisplayText 正在为现代对话框出字
+
+static BOOL
+TEXT_ModernDialog(
+   VOID
+)
+/*++
+  现代对话框是否接管当前对话（居中小窗 kDialogCenterWindow 仍走原版）。
+--*/
+{
+   return PAL_ModernUI() && g_TextLib.bDialogPosition != kDialogCenterWindow;
+}
+
 VOID
 PAL_StartDialog(
    BYTE         bDialogLocation,
@@ -1247,6 +1278,14 @@ PAL_StartDialogWithOffset(
 {
    PAL_LARGE BYTE buf[PAL_RLEBUFSIZE];
    SDL_Rect       rect;
+   BOOL           fModern = PAL_ModernUI() && bDialogLocation != kDialogCenterWindow;
+
+   if (fModern)
+   {
+      // 现代对话框：头像、名字、正文都画在高清界面层，原版层不画头像
+      PAL_ModernDialogStart((bDialogLocation == kDialogUpper || bDialogLocation == kDialogLower) ? iNumCharFace : 0,
+         bDialogLocation);
+   }
 
    if (gpGlobals->fInBattle && !g_fUpdatedInBattle)
    {
@@ -1277,7 +1316,7 @@ PAL_StartDialogWithOffset(
    switch (bDialogLocation)
    {
    case kDialogUpper:
-      if (iNumCharFace > 0)
+      if (iNumCharFace > 0 && !fModern)
       {
          //
          // Display the character face at the upper part of the screen
@@ -1322,7 +1361,7 @@ PAL_StartDialogWithOffset(
       break;
 
    case kDialogLower:
-      if (iNumCharFace > 0)
+      if (iNumCharFace > 0 && !fModern)
       {
          //
          // Display the character face at the lower part of the screen
@@ -1382,7 +1421,15 @@ PAL_DialogWaitForKeyWithMaximumSeconds(
    pCurrentPalette = PAL_GetPalette(gpGlobals->wNumPalette, gpGlobals->fNightPalette);
    memcpy(palette, pCurrentPalette, sizeof(palette));
 
-   if (g_TextLib.bDialogPosition != kDialogCenterWindow &&
+   int         iArrow = 0;
+   BOOL        fModern = TEXT_ModernDialog();
+
+   if (fModern)
+   {
+      PAL_ModernDialogDraw(iArrow);
+      VIDEO_UpdateScreen(NULL);
+   }
+   else if (g_TextLib.bDialogPosition != kDialogCenterWindow &&
       g_TextLib.bDialogPosition != kDialogCenter)
    {
       //
@@ -1408,6 +1455,12 @@ PAL_DialogWaitForKeyWithMaximumSeconds(
    while (TRUE)
    {
       UTIL_Delay(100);
+
+      if (fModern)
+      {
+         PAL_ModernDialogDraw(++iArrow);
+         VIDEO_UpdateScreen(NULL);
+      }
 
       if (g_TextLib.bDialogPosition != kDialogCenterWindow &&
          g_TextLib.bDialogPosition != kDialogCenter)
@@ -1588,7 +1641,17 @@ TEXT_DisplayText(
             }
 
             // Update the screen on each draw operation is time-consuming, so disable it if user want to skip
-            if( isNumber )
+            if (g_fModernText)
+            {
+               // 现代对话框：记下这个字和颜色、重画界面层；停顿和跳过逻辑照下面原版走
+               PAL_ModernDialogPutChar(text[0], g_TextLib.bCurrentFontColor);
+               if (!g_TextLib.fUserSkip)
+               {
+                  PAL_ModernDialogDraw(-1);
+                  VIDEO_UpdateScreen(NULL);
+               }
+            }
+            else if( isNumber )
                PAL_DrawNumber(text[0]-'0', 1, PAL_XY(x, y+4), kNumColorYellow, kNumAlignLeft);
             else
                PAL_DrawTextUnescape(text, PAL_XY(x, y), color, !isDialog, !isDialog && !g_TextLib.fUserSkip, FALSE, FALSE);
@@ -1653,6 +1716,7 @@ PAL_ShowDialogText(
       //
       PAL_DialogWaitForKey();
       g_TextLib.nCurrentDialogLine = 0;
+      if (TEXT_ModernDialog()) PAL_ModernDialogPage();
       VIDEO_RestoreScreen(gpScreen);
       VIDEO_UpdateScreen(NULL);
    }
@@ -1722,6 +1786,9 @@ PAL_ShowDialogText(
          //
          // name of character
          //
+         if (TEXT_ModernDialog())
+            PAL_ModernDialogTitle(lpszText);
+         else
          PAL_DrawText(lpszText, g_TextLib.posDialogTitle, FONT_COLOR_CYAN_ALT, TRUE, TRUE, FALSE);
       }
       else
@@ -1734,7 +1801,18 @@ PAL_ShowDialogText(
             VIDEO_BackupScreen(gpScreen);
          }
          
+         if (TEXT_ModernDialog())
+         {
+            PAL_ModernDialogNewLine();
+            g_fModernText = TRUE;
+         }
          x = TEXT_DisplayText(lpszText, x, y, FALSE);
+         if (g_fModernText)
+         {
+            g_fModernText = FALSE;
+            PAL_ModernDialogDraw(-1);
+            VIDEO_UpdateScreen(NULL);
+         }
 
 		 // and update the full screen at once after all texts are drawn
 		 if (g_TextLib.fUserSkip)
@@ -1771,6 +1849,10 @@ PAL_ClearDialog(
    {
       PAL_DialogWaitForKey();
    }
+   if (TEXT_ModernDialog())
+   {
+      PAL_ModernDialogPage();
+   }
 
    g_TextLib.nCurrentDialogLine = 0;
 
@@ -1803,6 +1885,10 @@ PAL_EndDialog(
 --*/
 {
    PAL_ClearDialog(TRUE);
+   if (PAL_ModernUI())
+   {
+      PAL_ModernDialogEnd();
+   }
 
    //
    // Set some default parameters, as there are some parts of script

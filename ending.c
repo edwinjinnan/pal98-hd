@@ -89,7 +89,7 @@ PAL_ShowFBP(
       wFade++;
       wFade *= 10;
 
-      PAL_FBPBlitToSurface(buf, p);
+      PAL_FBPBlitToSurfaceEx(buf, p, FALSE);   // 满屏画布：图在安全区，四周黑
       VIDEO_BackupScreen(gpScreen);
 
       for (i = 0; i < 16; i++)
@@ -124,7 +124,7 @@ PAL_ShowFBP(
    //
    if (wChunkNum != (gConfig.fIsWIN95 ? 68 : 49))
    {
-      PAL_FBPBlitToSurface(buf, gpScreen);
+      PAL_FBPBlitToSurfaceEx(buf, gpScreen, FALSE);
    }
 
    VIDEO_UpdateScreen(NULL);
@@ -178,8 +178,10 @@ PAL_ScrollFBP(
       return;
    }
 
+   VIDEO_FillOutsideSafeArea(gpScreen, 0);   // 满屏画布：卷轴只在安全区里滚，四周黑
+   VIDEO_HD_SetAmbient(TRUE);                // 高清：四周用画面镜像模糊延伸铺满
    VIDEO_BackupScreen(gpScreen);
-   PAL_FBPBlitToSurface(buf, p);
+   PAL_FBPBlitToSurfaceEx(buf, p, FALSE);
 
    if (wScrollSpeed == 0)
    {
@@ -257,6 +259,7 @@ PAL_ScrollFBP(
    VIDEO_CopyEntireSurface(p, gpScreen);
    VIDEO_FreeSurface(p);
    VIDEO_UpdateScreen(NULL);
+   VIDEO_HD_SetAmbient(FALSE);
 }
 
 VOID
@@ -294,10 +297,10 @@ PAL_EndingAnimation(
    pLower = VIDEO_CreateCompatibleSurface(gpScreen);
 
    PAL_MKFDecompressChunk(buf, 64000, gConfig.fIsWIN95 ? 69 : 61, gpGlobals->f.fpFBP);
-   PAL_FBPBlitToSurface(buf, pUpper);
+   PAL_FBPBlitToSurfaceEx(buf, pUpper, FALSE);
 
    PAL_MKFDecompressChunk(buf, 64000, gConfig.fIsWIN95 ? 70 : 62, gpGlobals->f.fpFBP);
-   PAL_FBPBlitToSurface(buf, pLower);
+   PAL_FBPBlitToSurfaceEx(buf, pLower, FALSE);
 
    PAL_MKFDecompressChunk(buf, 64000, 571, gpGlobals->f.fpMGO);
    PAL_MKFDecompressChunk(bufGirl, 6000, 572, gpGlobals->f.fpMGO);
@@ -308,6 +311,8 @@ PAL_EndingAnimation(
    dstrect.w = 320;
 
    gpGlobals->wScreenWave = 2;
+   VIDEO_FillOutsideSafeArea(gpScreen, 0);   // 满屏画布：只在安全区里画，四周黑
+   VIDEO_HD_SetAmbient(TRUE);
 
    for (i = 0; i < 400; i++)
    {
@@ -371,6 +376,7 @@ PAL_EndingAnimation(
 
    free(buf);
    free(bufGirl);
+   VIDEO_HD_SetAmbient(FALSE);
 }
 
 VOID

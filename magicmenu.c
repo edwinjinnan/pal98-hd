@@ -32,6 +32,18 @@ static int     g_iNumMagic = 0;
 static int     g_iCurrentItem = 0;
 static WORD    g_wPlayerMP = 0;
 
+static VOID
+PAL_MagicMenuTouch(
+   int idx
+)
+{
+   if (idx >= 0 && idx < g_iNumMagic)
+   {
+      g_iCurrentItem = idx;                      // 点一下就选中并确认
+      g_InputState.dwKeyPress |= kKeySearch;
+   }
+}
+
 WORD
 PAL_MagicSelectionMenuUpdate(
    VOID
@@ -118,6 +130,17 @@ PAL_MagicSelectionMenuUpdate(
    //
    // Create the box.
    //
+   //
+   // 现代面板（战斗中）：列表画在高清界面层，原版的框、字、光标不画；选择逻辑照旧
+   //
+   BOOL    fModern = PAL_ModernUI();   // 战斗内外都用现代列表（场景里由 PAL_MagicSelectionMenu 打开界面层）
+   LPCWSTR rgModernName[64];
+   BYTE    rgModernOff[64];
+   int     nModern = 0, iModernSel = -1;
+   LPCWSTR rgModernDesc[6] = { NULL };
+   int     nModernDesc = 0;
+
+   if (!fModern)
    PAL_CreateBoxWithShadow(PAL_XY(10, 42 + iBoxYOffset), iLinesPerPage - 1, 16, 1, FALSE, 0);
 
    if (!gConfig.fIsWIN95)
@@ -186,6 +209,11 @@ PAL_MagicSelectionMenuUpdate(
          PAL_DrawNumber(g_wPlayerMP, 4, PAL_XY(50, 14), kNumColorCyan, kNumAlignRight);
       }
    }
+   else if (fModern)
+   {
+      nModernDesc = PAL_CollectDescLines(gpGlobals->g.rgObject[rgMagicItem[g_iCurrentItem].wMagic].item.wScriptDesc,
+         rgModernDesc, 6);
+   }
    else
    {
       wScript = gpGlobals->g.rgObject[rgMagicItem[g_iCurrentItem].wMagic].item.wScriptDesc;
@@ -207,12 +235,16 @@ PAL_MagicSelectionMenuUpdate(
       //
       // Draw the MP of the selected magic.
       //
+      if (!fModern)
       PAL_CreateSingleLineBox(PAL_XY(0, 0), PAL_X(gConfig.ScreenLayout.MagicMPDescLines), FALSE);
+      if (!fModern)
+      {
       PAL_RLEBlitToSurface(PAL_SpriteGetFrame(gpSpriteUI, SPRITENUM_SLASH),
           gpScreen, gConfig.ScreenLayout.MagicMPSlashPos);
       PAL_DrawNumber(rgMagicItem[g_iCurrentItem].wMP, 4, gConfig.ScreenLayout.MagicMPNeededPos,
           kNumColorYellow, kNumAlignRight);
       PAL_DrawNumber(g_wPlayerMP, 4, gConfig.ScreenLayout.MagicMPCurrentPos, kNumColorCyan, kNumAlignRight);
+      }
    }
 
 
@@ -224,6 +256,7 @@ PAL_MagicSelectionMenuUpdate(
    {
       i = 0;
    }
+   PAL_ModernGridMenuSetTouch(fModern ? PAL_MagicMenuTouch : NULL, i);
 
    for (j = 0; j < iLinesPerPage; j++)
    {
@@ -259,12 +292,19 @@ PAL_MagicSelectionMenuUpdate(
          //
          // Draw the text
          //
+         if (fModern && nModern < 64)
+         {
+            if (i == g_iCurrentItem) iModernSel = nModern;
+            rgModernOff[nModern] = !rgMagicItem[i].fEnabled;
+            rgModernName[nModern++] = PAL_GetWord(rgMagicItem[i].wMagic);
+         }
+         if (!fModern)
          PAL_DrawText(PAL_GetWord(rgMagicItem[i].wMagic), PAL_XY(35 + k * iItemTextWidth, 54 + j * 18 + iBoxYOffset), bColor, TRUE, FALSE, FALSE);
 
          //
          // Draw the cursor on the current selected item
          //
-         if (i == g_iCurrentItem)
+         if (!fModern && i == g_iCurrentItem)
          {
             PAL_RLEBlitToSurface(PAL_SpriteGetFrame(gpSpriteUI, SPRITENUM_CURSOR),
                gpScreen, PAL_XY(35 + iCursorXOffset + k * iItemTextWidth, 64 + j * 18 + iBoxYOffset));
@@ -274,8 +314,22 @@ PAL_MagicSelectionMenuUpdate(
       }
    }
 
+   if (fModern && !gpGlobals->fInBattle)
+      VIDEO_HDUI_Begin();
+   if (fModern)
+   {
+      WCHAR info[48];
+      PAL_swprintf(info, sizeof(info) / sizeof(WCHAR), L"耗真气 %d　余 %d", rgMagicItem[g_iCurrentItem].wMP, g_wPlayerMP);
+      PAL_ModernGridMenu(L"仙术", info, rgModernName, rgModernOff, NULL, nModern, iModernSel, iItemsPerLine, NULL,
+         rgModernDesc, nModernDesc);
+   }
+
    if (g_InputState.dwKeyPress & kKeySearch)
    {
+      if (rgMagicItem[g_iCurrentItem].fEnabled && fModern)
+      {
+         return rgMagicItem[g_iCurrentItem].wMagic;
+      }
       if (rgMagicItem[g_iCurrentItem].fEnabled)
       {
          j = g_iCurrentItem % iItemsPerLine;
@@ -409,8 +463,30 @@ PAL_MagicSelectionMenuInit(
    }
 }
 
+static WORD
+PAL_MagicSelectionMenuInner(
+   WORD         wPlayerRole,
+   BOOL         fInBattle,
+   WORD         wDefaultMagic
+);
+
 WORD
 PAL_MagicSelectionMenu(
+   WORD         wPlayerRole,
+   BOOL         fInBattle,
+   WORD         wDefaultMagic
+)
+{
+   BOOL fOverlay = PAL_ModernUI() && !fInBattle;   // 场景里：菜单开着时叠高清界面层，关时清掉
+   WORD w;
+   if (fOverlay) VIDEO_HDUI_SetOverlay(TRUE);
+   w = PAL_MagicSelectionMenuInner(wPlayerRole, fInBattle, wDefaultMagic);
+   if (fOverlay) VIDEO_HDUI_SetOverlay(FALSE);
+   return w;
+}
+
+static WORD
+PAL_MagicSelectionMenuInner(
    WORD         wPlayerRole,
    BOOL         fInBattle,
    WORD         wDefaultMagic

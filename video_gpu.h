@@ -96,7 +96,10 @@ VIDEO_GPU_ReadSurface(
 BOOL
 VIDEO_GPU_WriteImage(
    SDL_Surface    *pSurface,
-   const BYTE     *pIndices
+   const BYTE     *pIndices,
+   INT             x,
+   INT             y,
+   BOOL            fClampEdges
 );
 
 BYTE *
@@ -106,7 +109,9 @@ VIDEO_GPU_BeginPartialImage(
 
 VOID
 VIDEO_GPU_EndPartialImage(
-   SDL_Surface    *pSurface
+   SDL_Surface    *pSurface,
+   INT             x,
+   INT             y
 );
 
 //
@@ -234,6 +239,58 @@ VIDEO_GPU_SetBlackBand(
 );
 
 VOID
+VIDEO_GPU_SetMapContext(
+   INT             iMapNum,
+   const void     *pTileSprite,
+   INT             iTileSpriteSize,
+   SDL_Surface    *pTarget,
+   INT             iViewportX,
+   INT             iViewportY
+);
+
+BOOL VIDEO_HD_Shown(VOID);
+BOOL VIDEO_HD_CRT(VOID);
+VOID VIDEO_HD_SetCRT(BOOL fOn);
+BOOL VIDEO_HD_Available(VOID);
+VOID VIDEO_HD_SetShown(BOOL fShown);
+INT VIDEO_HD_FX(VOID);
+VOID VIDEO_HD_SetFX(INT iLevel);
+VOID VIDEO_HD_Shake(float fStrength);
+VOID VIDEO_HD_Impact(float fStrength, INT iHitStopMS);
+BOOL VIDEO_HD_ShakeActive(VOID);
+BOOL VIDEO_HD_CapturePending(VOID);
+BOOL VIDEO_HD_AutoPack(VOID);
+VOID VIDEO_HDUI_FromWindow(float nx, float ny, int *px, int *py);
+VOID VIDEO_HDUI_ToCanvas(int x, int y, int *px, int *py);
+VOID VIDEO_HD_SetAmbient(BOOL fOn);
+VOID VIDEO_HD_CaptureSurface(SDL_Surface *pSurface);
+BOOL VIDEO_HD_RNGFrame(SDL_Surface *pSurface, int iNum, int iFrame);
+SDL_Surface *VIDEO_HD_AVIFrame(const char *pszAvi, int iFrame);
+VOID VIDEO_HD_SkillCharge(int iMagic, int iX, int iY);
+VOID VIDEO_HD_SkillStart(int iMagic, int iX, int iY);
+VOID VIDEO_HD_SkillImpact(int iMagic);
+VOID VIDEO_HD_SkillEnd(VOID);
+BOOL VIDEO_HDUI_Available(VOID);
+VOID VIDEO_HDUI_Begin(VOID);
+VOID VIDEO_HDUI_Rect(int x, int y, int w, int h, Uint32 rgba0, Uint32 rgba1, BOOL bVertical, int radius);
+VOID VIDEO_HDUI_Frame(int x, int y, int w, int h, Uint32 rgba, int radius, int thickness);
+BOOL VIDEO_HDUI_ImageRLE(LPCBITMAPRLE lpBitmapRLE, int x, int y, int w, int h);
+BOOL VIDEO_HDUI_ImageFile(const char *pszName, int x, int y, int w, int h);
+BOOL VIDEO_HDUI_Panel(int x, int y, int w, int h, int c);
+BOOL VIDEO_HDUI_Bar(int x, int y, int w, int h, int num, int den, const char *pszFill);
+BOOL VIDEO_HD_RegisterPanelRLE(LPCBITMAPRLE lpBitmapRLE);
+BOOL VIDEO_HDUI_FaceRLE(LPCBITMAPRLE lpBitmapRLE, int cx, int bottom, int h);
+VOID VIDEO_HDUI_SetOverlay(BOOL fOn);
+VOID VIDEO_HDUI_SetBottom(BOOL fBottom);
+int  VIDEO_HDUI_Text(LPCWSTR lpszText, int x, int y, int size, Uint32 rgba, BOOL fShadow, int align);
+int  VIDEO_HDUI_TextWidth(LPCWSTR lpszText, int size);
+
+VOID
+VIDEO_GPU_RequestCapture(
+   const char *pszPath
+);
+
+VOID
 VIDEO_GPU_Present(
    VOID
 );
@@ -258,9 +315,47 @@ PAL_C_LINKAGE_END
 //
 #define VIDEO_GPU_CreateSurface(w, h)         NULL
 #define VIDEO_GPU_IsTarget(s)                 FALSE
-#define VIDEO_GPU_WriteImage(s, p)            FALSE
+#define VIDEO_GPU_RequestCapture(p)           ((void)0)
+#define VIDEO_HD_Shown()                      FALSE
+#define VIDEO_HD_CRT()                        FALSE
+#define VIDEO_HD_SetCRT(f)                    ((void)0)
+#define VIDEO_HD_Available()                  FALSE
+#define VIDEO_HD_SetShown(f)                  ((void)0)
+#define VIDEO_HD_FX()                         0
+#define VIDEO_HD_SetFX(l)                     ((void)0)
+#define VIDEO_HD_Shake(f)                     ((void)0)
+#define VIDEO_HD_Impact(f, ms)                ((void)0)
+#define VIDEO_HD_ShakeActive()                FALSE
+#define VIDEO_HD_CapturePending()             FALSE
+#define VIDEO_HD_AutoPack()                   FALSE
+#define VIDEO_HDUI_FromWindow(a, b, c, d)     (*(c) = *(d) = -1)
+#define VIDEO_HDUI_ToCanvas(a, b, c, d)       (*(c) = *(d) = -1)
+#define VIDEO_HD_SetAmbient(on)               ((void)0)
+#define VIDEO_HD_CaptureSurface(s)            ((void)0)
+#define VIDEO_HD_RNGFrame(s, n, f)            FALSE
+#define VIDEO_HD_AVIFrame(a, f)               NULL
+#define VIDEO_HD_SkillCharge(m, x, y)         ((void)0)
+#define VIDEO_HD_SkillStart(m, x, y)          ((void)0)
+#define VIDEO_HD_SkillImpact(m)               ((void)0)
+#define VIDEO_HD_SkillEnd()                   ((void)0)
+#define VIDEO_HDUI_Available()                FALSE
+#define VIDEO_HDUI_Begin()                    ((void)0)
+#define VIDEO_HDUI_Rect(x, y, w, h, a, b, v, r) ((void)0)
+#define VIDEO_HDUI_Frame(x, y, w, h, c, r, t) ((void)0)
+#define VIDEO_HDUI_ImageRLE(p, x, y, w, h)    FALSE
+#define VIDEO_HDUI_ImageFile(n, x, y, w, h)   FALSE
+#define VIDEO_HDUI_Panel(x, y, w, h, c)       FALSE
+#define VIDEO_HDUI_Bar(x, y, w, h, n, d, f)   FALSE
+#define VIDEO_HD_RegisterPanelRLE(p)          FALSE
+#define VIDEO_HDUI_FaceRLE(p, cx, b, h)       FALSE
+#define VIDEO_HDUI_SetOverlay(f)              ((void)0)
+#define VIDEO_HDUI_SetBottom(f)               ((void)0)
+#define VIDEO_HDUI_Text(s, x, y, z, c, sh, al) 0
+#define VIDEO_HDUI_TextWidth(s, z)            0
+#define VIDEO_GPU_SetMapContext(m, p, n, s, x, y) ((void)0)
+#define VIDEO_GPU_WriteImage(s, p, x, y, c)   FALSE
 #define VIDEO_GPU_BeginPartialImage(s)        ((BYTE *)NULL)
-#define VIDEO_GPU_EndPartialImage(s)          ((void)0)
+#define VIDEO_GPU_EndPartialImage(s, x, y)    ((void)0)
 #define VIDEO_GPU_DrawRLE(r, s, p, m, c, b)   FALSE
 #define VIDEO_GPU_IsGlyphCached(k, w, h)      FALSE
 #define VIDEO_GPU_DrawGlyph(s, k, m, w, h, x, y, sx, sw, c) FALSE

@@ -45,7 +45,9 @@ PAL_GameMain(
    //
    // Show the opening menu.
    //
-   gpGlobals->bCurrentSaveSlot = (BYTE)PAL_OpeningMenu();
+   INT         iAutoSlot = PAL_AutoSlot();
+
+   gpGlobals->bCurrentSaveSlot = (BYTE)(iAutoSlot >= 0 ? iAutoSlot : PAL_OpeningMenu());
    gpGlobals->fInMainGame = TRUE;
 
    //
@@ -83,5 +85,10 @@ PAL_GameMain(
       // Run the main frame routine.
       //
       PAL_StartFrame();
+
+      {
+         INT iTeam = PAL_AutoTakeBattle();
+         if (iTeam >= 0) PAL_StartBattle((WORD)iTeam, FALSE);
+      }
    }
 }

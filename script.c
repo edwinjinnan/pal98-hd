@@ -3652,3 +3652,52 @@ begin:
 
    return wScriptEntry;
 }
+
+INT
+PAL_CollectDescLines(
+   WORD           wScript,
+   LPCWSTR       *rgLine,
+   INT            nMax
+)
+/*++
+  现代界面用：跟法术/道具菜单里跑描述脚本的循环完全一样地走一遍，但 0xFFFF（显示一行描述）不画到原版层，
+  而是把文字按行号收进 rgLine（rgLine 先由调用方清成 NULL）。返回用到的行数。
+--*/
+{
+   int line = 0, n = 0;
+   while (wScript && gpGlobals->g.lprgScriptEntry[wScript].wOperation != 0)
+   {
+      LPSCRIPTENTRY p = &gpGlobals->g.lprgScriptEntry[wScript];
+      if (p->wOperation == 0xFFFF)
+      {
+         int  incr = (p->rgwOperand[1] != 1) ? 1 : 0;
+         int  iDescLine = line;
+         WORD wMsg0 = p->rgwOperand[0];
+         if (gConfig.pszMsgFile)
+         {
+            int span = MESSAGE_GetSpan(&wScript), idx = 0, iMsg;
+            while ((iMsg = PAL_GetMsgNum(wMsg0, span, idx++)) >= 0)
+            {
+               if (iMsg > 0)
+               {
+                  if (iDescLine < nMax) rgLine[iDescLine] = PAL_GetMsg(iMsg);
+                  iDescLine++;
+               }
+            }
+         }
+         else
+         {
+            if (iDescLine < nMax) rgLine[iDescLine] = PAL_GetMsg(wMsg0);
+            iDescLine++;
+            wScript++;
+         }
+         if (iDescLine > n) n = iDescLine;
+         line += incr;
+      }
+      else
+      {
+         wScript = PAL_RunAutoScript(wScript, 0);
+      }
+   }
+   return (n < nMax) ? n : nMax;
+}

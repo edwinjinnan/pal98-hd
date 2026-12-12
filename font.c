@@ -22,6 +22,7 @@
 #include "font.h"
 #include "util.h"
 #include "text.h"
+#include "video.h"
 #include "video_gpu.h"
 
 #define _FONT_C
@@ -529,8 +530,12 @@ PAL_DrawCharOnSurface(
 )
 {
 	int       i, j;
-	int       x = PAL_X(pos), y = PAL_Y(pos);
+	int       x, y;
     int       x_offset, y_offset;
+
+	pos = VIDEO_OriginPos(lpSurface, pos);   // 安全区坐标 -> 画布坐标（见 video.h）
+	x = PAL_X(pos);
+	y = PAL_Y(pos);
 
 	//
 	// Check for NULL pointer & invalid char code.

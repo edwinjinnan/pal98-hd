@@ -411,6 +411,20 @@ PAL_KeyboardEventFilter(
       {
          VIDEO_SaveScreenshot();
       }
+      else if (lpEvent->key.keysym.sym == SDLK_C && VIDEO_HD_Available())
+      {
+         //
+         // C：开关复古 CRT 滤镜
+         //
+         VIDEO_HD_SetCRT(!VIDEO_HD_CRT());
+      }
+      else if (lpEvent->key.keysym.sym == SDLK_TAB && VIDEO_HD_Available())
+      {
+         //
+         // Tab：局内切换高清 / 原版画面
+         //
+         VIDEO_HD_SetShown(!VIDEO_HD_Shown());
+      }
 #if PAL_HAS_GLSL
       else if (lpEvent->key.keysym.sym == SDLK_z)
       {
@@ -472,6 +486,14 @@ PAL_MouseEventFilter(
 
    if (lpEvent->type!= SDL_MOUSEBUTTONDOWN && lpEvent->type != SDL_MOUSEBUTTONUP)
       return;
+#if PAL_HAS_TOUCH && SDL_VERSION_ATLEAST(3,0,0)
+   //
+   // SDL3 默认把触摸同时合成成鼠标事件；触屏由 PAL_ModernTouch 处理，合成的鼠标点击（九宫格方向 / 清方向）要忽略，
+   // 否则会把拖动行走设好的方向清掉
+   //
+   if (lpEvent->button.which == SDL_TOUCH_MOUSEID)
+      return;
+#endif
 
    vi = SDL_GetVideoInfo();
    screenWidth = vi->current_w;
@@ -1011,6 +1033,130 @@ PAL_TouchRepeatCheck(
 
 #endif
 
+#if PAL_HAS_TOUCH && SDL_VERSION_ATLEAST(3,0,0)
+//
+// 原生触屏（2026-12-11，替代老的「屏幕分区 = 虚拟方向键 + 四个按钮」）：
+//   - 按住拖动：从按下点到手指的方向 → 行走方向（按等距斜角分四象限：右上 = 北、右下 = 东、左下 = 南、左上 = 西），
+//     松手停；同一次拖动每走过一段距离再按屏幕轴向发一次上 / 下 / 左 / 右键（菜单里滑动换选项）。
+//     行走只看 dir、菜单只看按键，所以两样同时给，不用分场合。
+//   - 轻点（没怎么动、不到 0.4 秒）：确认 / 调查 / 对话下一句（kKeySearch）。
+//   - 两指轻点，或点右上角菜单钮：菜单 / 返回（kKeyMenu）。
+//   - 现代列表（道具、仙术）和战斗指令：点到哪一项就直接选中并确认（见 PAL_TouchHitTest）。
+// 坐标是窗口归一化 0..1；画面铺满窗口，按窗口高度量距离。
+//
+#define MT_DEAD      0.035f     // 判为拖动的最小距离（窗口高度的比例）
+#define MT_STEP      0.07f      // 菜单里每滑这么远发一次方向键
+#define MT_TAP_MS    400
+#define MT_MENU_X    0.90f      // 右上角菜单钮范围
+#define MT_MENU_Y    0.16f
+
+static struct
+{
+   SDL_FingerID   id, id2;
+   float          x0, y0, sx, sy, x, y;
+   Uint64         t0;
+   BOOL           fDrag, fTwo, fMenuBtn;
+} g_MT = { 0, 0 };
+
+extern SDL_Window *gpWindow;
+
+static float
+PAL_MTAspect(
+   VOID
+)
+{
+   int w = 16, h = 10;
+   if (gpWindow) SDL_GetWindowSize(gpWindow, &w, &h);
+   return (h > 0) ? (float)w / h : 1.6f;
+}
+
+static VOID
+PAL_ModernTouch(
+   const SDL_Event *e
+)
+{
+   float a = PAL_MTAspect();
+   switch (e->type)
+   {
+   case SDL_EVENT_FINGER_DOWN:
+      if (g_MT.id == 0)
+      {
+         g_MT.id = e->tfinger.fingerID;
+         g_MT.x0 = g_MT.sx = g_MT.x = e->tfinger.x;
+         g_MT.y0 = g_MT.sy = g_MT.y = e->tfinger.y;
+         g_MT.t0 = SDL_GetTicks();
+         g_MT.fDrag = g_MT.fTwo = FALSE;
+         g_MT.fMenuBtn = (e->tfinger.x > MT_MENU_X && e->tfinger.y < MT_MENU_Y);
+      }
+      else if (g_MT.id2 == 0 && !g_MT.fDrag)
+      {
+         g_MT.id2 = e->tfinger.fingerID;
+         g_MT.fTwo = TRUE;
+      }
+      break;
+
+   case SDL_EVENT_FINGER_MOTION:
+      if (e->tfinger.fingerID == g_MT.id && !g_MT.fMenuBtn)
+      {
+         float dx = (e->tfinger.x - g_MT.x0) * a, dy = e->tfinger.y - g_MT.y0;
+         g_MT.x = e->tfinger.x;
+         g_MT.y = e->tfinger.y;
+         if (!g_MT.fDrag && dx * dx + dy * dy > MT_DEAD * MT_DEAD && !g_MT.fTwo)
+         {
+            g_MT.fDrag = TRUE;
+         }
+         if (g_MT.fDrag)
+         {
+            float sdx = (e->tfinger.x - g_MT.sx) * a, sdy = e->tfinger.y - g_MT.sy;
+            // 行走方向：按斜角四象限
+            if (dx * dx + dy * dy > MT_DEAD * MT_DEAD)
+            {
+               g_InputState.dir = (dx >= 0) ? ((dy < 0) ? kDirNorth : kDirEast) : ((dy < 0) ? kDirWest : kDirSouth);
+            }
+            // 菜单：按轴向，每滑一段发一次键
+            if (sdx * sdx + sdy * sdy > MT_STEP * MT_STEP)
+            {
+               if (SDL_fabsf(sdy) >= SDL_fabsf(sdx))
+                  g_InputState.dwKeyPress |= (sdy < 0) ? kKeyUp : kKeyDown;
+               else
+                  g_InputState.dwKeyPress |= (sdx < 0) ? kKeyLeft : kKeyRight;
+               g_MT.sx = e->tfinger.x;
+               g_MT.sy = e->tfinger.y;
+            }
+         }
+      }
+      break;
+
+   case SDL_EVENT_FINGER_UP:
+   case SDL_EVENT_FINGER_CANCELED:
+      if (e->tfinger.fingerID == g_MT.id2)
+      {
+         g_MT.id2 = 0;
+         break;
+      }
+      if (e->tfinger.fingerID != g_MT.id) break;
+      if (e->type == SDL_EVENT_FINGER_UP)
+      {
+         if (g_MT.fTwo || (g_MT.fMenuBtn && e->tfinger.x > MT_MENU_X - 0.04f && e->tfinger.y < MT_MENU_Y + 0.04f))
+         {
+            g_InputState.dwKeyPress |= kKeyMenu;
+         }
+         else if (!g_MT.fDrag && SDL_GetTicks() - g_MT.t0 < MT_TAP_MS)
+         {
+            if (!PAL_TouchHitTest(e->tfinger.x, e->tfinger.y))
+            {
+               g_InputState.dwKeyPress |= kKeySearch;
+            }
+         }
+      }
+      g_InputState.dir = kDirUnknown;
+      g_MT.id = 0;
+      g_MT.fDrag = g_MT.fTwo = g_MT.fMenuBtn = FALSE;
+      break;
+   }
+}
+#endif
+
 static VOID
 PAL_TouchEventFilter(
 #if SDL_VERSION_ATLEAST(3,0,0)
@@ -1046,6 +1192,8 @@ PAL_TouchEventFilter(
    }Fake_Event;
    Fake_Event event = { lpEvent3->type, {lpEvent3->tfinger.x, lpEvent3->tfinger.y, lpEvent3->tfinger.fingerID} };
    Fake_Event *lpEvent = &event;
+   PAL_ModernTouch(lpEvent3);
+   return;
 #endif
    switch (lpEvent->type)
    {
@@ -1408,6 +1556,9 @@ PAL_ProcessEvent(
 #if PAL_HAS_TOUCH
    PAL_TouchRepeatCheck();
 #endif
+
+   PAL_AutoTick();
+   VIDEO_PumpShake();
 }
 
 VOID

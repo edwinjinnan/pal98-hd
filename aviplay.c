@@ -703,7 +703,7 @@ PAL_PlayAVI(
             // Check input states here
             UTIL_Delay(dwCurrentTime >= dwNextFrameTime ? 0 : dwNextFrameTime - dwCurrentTime);
 
-            VIDEO_DrawSurfaceToScreen(avi->surface);
+            VIDEO_DrawVideoFrame(avi->surface, lpszPath, (int)dwFrameNumber - 1);   // 有高清帧就放高清帧
 
             if (g_InputState.dwKeyPress & (kKeyMenu | kKeySearch))
             {

@@ -25,6 +25,21 @@ static int     g_iNumInventory = 0;
 static WORD    g_wItemFlags = 0;
 static BOOL    g_fNoDesc = FALSE;
 
+static VOID
+PAL_ItemMenuTouch(
+   int idx
+)
+/*++
+  触屏点到道具列表的一项：选中并确认（不能用的项确认无效，停在那一项，说明照常显示）。
+--*/
+{
+   if (idx >= 0 && idx < g_iNumInventory)
+   {
+      gpGlobals->iCurInvMenuItem = idx;          // 点一下就选中并确认
+      g_InputState.dwKeyPress |= kKeySearch;
+   }
+}
+
 WORD
 PAL_ItemSelectMenuUpdate(
    VOID
@@ -114,6 +129,19 @@ PAL_ItemSelectMenuUpdate(
    //
    // Redraw the box
    //
+   //
+   // 现代面板（战斗中）：列表画在高清界面层，原版框、字、光标、道具图不画；选择逻辑照旧
+   //
+   BOOL          fModern = PAL_ModernUI();   // 战斗内外都用现代列表（场景里由 PAL_ItemSelectMenu 打开界面层）
+   LPCWSTR       rgModernName[64];
+   BYTE          rgModernOff[64];
+   int           rgModernAmt[64];
+   int           nModern = 0, iModernSel = -1;
+   LPCBITMAPRLE  lpModernPic = NULL;
+   LPCWSTR       rgModernDesc[6] = { NULL };
+   int           nModernDesc = 0;
+
+   if (!fModern)
    PAL_CreateBoxWithShadow(PAL_XY(2, 0), iLinesPerPage - 1, 17, 1, FALSE, 0);
 
    //
@@ -124,6 +152,7 @@ PAL_ItemSelectMenuUpdate(
    {
       i = 0;
    }
+   PAL_ModernGridMenuSetTouch(fModern ? PAL_ItemMenuTouch : NULL, i);   // 触屏：本页第 k 项 = 背包第 i+k 项
 
    const int xBase = 0, yBase = 140;
 
@@ -184,6 +213,24 @@ PAL_ItemSelectMenuUpdate(
          //
          // Draw the text
          //
+         if (fModern)
+         {
+            if (nModern < 64)
+            {
+               if (i == gpGlobals->iCurInvMenuItem) iModernSel = nModern;
+               rgModernOff[nModern] = (bColor == MENUITEM_COLOR_INACTIVE || bColor == MENUITEM_COLOR_SELECTED_INACTIVE);
+               rgModernAmt[nModern] = (SHORT)gpGlobals->rgInventory[i].nAmount - (SHORT)gpGlobals->rgInventory[i].nAmountInUse;
+               rgModernName[nModern++] = PAL_GetWord(wObject);
+            }
+            if (i == gpGlobals->iCurInvMenuItem &&
+               PAL_MKFReadChunk(bufImage, 2048, gpGlobals->g.rgObject[wObject].item.wBitmap, gpGlobals->f.fpBALL) > 0)
+            {
+               lpModernPic = bufImage;
+            }
+            i++;
+            continue;
+         }
+
          PAL_DrawText(PAL_GetWord(wObject), PAL_XY(15 + k * iItemTextWidth, 12 + j * 18), bColor, TRUE, FALSE, FALSE);
 
          if (i == gpGlobals->iCurInvMenuItem)
@@ -221,6 +268,7 @@ PAL_ItemSelectMenuUpdate(
    //
    // Draw the cursor on the current selected item
    //
+   if (!fModern)
    PAL_RLEBlitToSurface(PAL_SpriteGetFrame(gpSpriteUI, SPRITENUM_CURSOR), gpScreen, cursorPos);
 
    wObject = gpGlobals->rgInventory[gpGlobals->iCurInvMenuItem].wItem;
@@ -262,6 +310,11 @@ PAL_ItemSelectMenuUpdate(
          }
       }
    }
+   else if (fModern)
+   {
+      if (!g_fNoDesc)
+         nModernDesc = PAL_CollectDescLines(gpGlobals->g.rgObject[wObject].item.wScriptDesc, rgModernDesc, 6);
+   }
    else
    {
       if (!g_fNoDesc)
@@ -284,13 +337,19 @@ PAL_ItemSelectMenuUpdate(
       }
    }
 
+   if (fModern && !gpGlobals->fInBattle)
+      VIDEO_HDUI_Begin();   // 场景里没有战斗面板每帧重画，这里自己清空界面层再画
+   if (fModern)
+      PAL_ModernGridMenu(L"道具", NULL, rgModernName, rgModernOff, rgModernAmt, nModern, iModernSel, iItemsPerLine,
+         lpModernPic, rgModernDesc, nModernDesc);
+
    if (g_InputState.dwKeyPress & kKeySearch)
    {
       if ((gpGlobals->g.rgObject[wObject].item.wFlags & g_wItemFlags) &&
          (SHORT)gpGlobals->rgInventory[gpGlobals->iCurInvMenuItem].nAmount >
          (SHORT)gpGlobals->rgInventory[gpGlobals->iCurInvMenuItem].nAmountInUse)
       {
-         if (gpGlobals->rgInventory[gpGlobals->iCurInvMenuItem].nAmount > 0)
+         if (gpGlobals->rgInventory[gpGlobals->iCurInvMenuItem].nAmount > 0 && !fModern)
          {
             j = (gpGlobals->iCurInvMenuItem < iItemsPerLine * iPageLineOffset) ? (gpGlobals->iCurInvMenuItem / iItemsPerLine) : iPageLineOffset;
             k = gpGlobals->iCurInvMenuItem % iItemsPerLine;
@@ -376,8 +435,31 @@ PAL_ItemSelectMenuInit(
    }
 }
 
+static WORD
+PAL_ItemSelectMenuInner(
+   LPITEMCHANGED_CALLBACK    lpfnMenuItemChanged,
+   WORD                      wItemFlags
+);
+
 WORD
 PAL_ItemSelectMenu(
+   LPITEMCHANGED_CALLBACK    lpfnMenuItemChanged,
+   WORD                      wItemFlags
+)
+/*++
+  场景里（不在战斗）用现代道具列表时，列表画在高清界面层上：菜单开着时把界面层叠上去，关菜单时清掉。
+--*/
+{
+   BOOL fOverlay = PAL_ModernUI() && !gpGlobals->fInBattle;
+   WORD w;
+   if (fOverlay) VIDEO_HDUI_SetOverlay(TRUE);
+   w = PAL_ItemSelectMenuInner(lpfnMenuItemChanged, wItemFlags);
+   if (fOverlay) VIDEO_HDUI_SetOverlay(FALSE);
+   return w;
+}
+
+static WORD
+PAL_ItemSelectMenuInner(
    LPITEMCHANGED_CALLBACK    lpfnMenuItemChanged,
    WORD                      wItemFlags
 )

@@ -60,6 +60,7 @@ typedef struct tagPALMAP
 {
    DWORD          Tiles[128][64][2];
    LPSPRITE       pTileSprite;
+   INT            iTileSpriteSize;   // pTileSprite 的字节数（高清层按指针范围认出地图地块）
    INT            iMapNum;
 } PALMAP, *LPPALMAP;
 

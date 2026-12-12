@@ -39,7 +39,6 @@
 		71655061195BB372006E1227 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 71655060195BB372006E1227 /* UIKit.framework */; };
 		71655063195BB372006E1227 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 71655062195BB372006E1227 /* Foundation.framework */; };
 		71655065195BB372006E1227 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 71655064195BB372006E1227 /* CoreGraphics.framework */; };
-		C65A10011ED9AF3C006C7A7C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C65A10001ED9AF3C006C7A7C /* Assets.xcassets */; };
 		7165507F195BB3D8006E1227 /* Icon.png in Resources */ = {isa = PBXBuildFile; fileRef = 7165507D195BB3D8006E1227 /* Icon.png */; };
 		71655256195BB6DB006E1227 /* binfile.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 716551E5195BB6DA006E1227 /* binfile.cpp */; };
 		71655257195BB6DB006E1227 /* binio.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 716551E7195BB6DA006E1227 /* binio.cpp */; };
@@ -93,6 +92,8 @@
 		71AA35801A0BCA4E00793FFF /* util.mm in Sources */ = {isa = PBXBuildFile; fileRef = 71AA357F1A0BCA4E00793FFF /* util.mm */; };
 		71DCB6961ED9CBB000F120DB /* aviplay.c in Sources */ = {isa = PBXBuildFile; fileRef = 71DCB6941ED9CBB000F120DB /* aviplay.c */; };
 		71DCB6991ED9CCFE00F120DB /* GameController.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C622BE731E474CE2000C8970 /* GameController.framework */; };
+		A7F0C0D02E5A000200000001 /* video_gpu.c in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C0D02E5A000200000002 /* video_gpu.c */; };
+		AAD93BEF03801513DA7AF1B4 /* autoplay.c in Sources */ = {isa = PBXBuildFile; fileRef = 98D8C279DB9A6897DB786DAC /* autoplay.c */; };
 		C60C92242F2F39B000F44BD3 /* paldebug.c in Sources */ = {isa = PBXBuildFile; fileRef = C60C92232F2F39B000F44BD3 /* paldebug.c */; };
 		C6153B9D1EEE2ECD00DFFCAA /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = C6153B9F1EEE2ECD00DFFCAA /* Localizable.strings */; };
 		C622BE661E474B5E000C8970 /* audio.c in Sources */ = {isa = PBXBuildFile; fileRef = C622BE641E474B5E000C8970 /* audio.c */; };
@@ -106,8 +107,8 @@
 		C635057F1EA6578700186049 /* native_midi_common.c in Sources */ = {isa = PBXBuildFile; fileRef = C635057B1EA6578700186049 /* native_midi_common.c */; };
 		C63505801EA6578700186049 /* native_midi.m in Sources */ = {isa = PBXBuildFile; fileRef = C635057D1EA6578700186049 /* native_midi.m */; };
 		C639993920459A8A005B20CE /* video_glsl.c in Sources */ = {isa = PBXBuildFile; fileRef = C639993820459A8A005B20CE /* video_glsl.c */; settings = {COMPILER_FLAGS = "-w"; }; };
-		A7F0C0D02E5A000200000001 /* video_gpu.c in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C0D02E5A000200000002 /* video_gpu.c */; };
 		C65060B720FAA77B00397B73 /* glslp.c in Sources */ = {isa = PBXBuildFile; fileRef = C65060B220FAA77B00397B73 /* glslp.c */; };
+		C65A10011ED9AF3C006C7A7C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C65A10001ED9AF3C006C7A7C /* Assets.xcassets */; };
 		C66C6CA41ECCB73100CE10C1 /* SDLPal_AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = C66C6CA31ECCB73100CE10C1 /* SDLPal_AppDelegate.m */; };
 		C6743A841ECCAFA700AEF782 /* SettingsTableViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = C6743A831ECCAFA700AEF782 /* SettingsTableViewController.m */; };
 		C694CF871EB6197C0006F937 /* gs_instruments.dls in Resources */ = {isa = PBXBuildFile; fileRef = C694CF861EB619660006F937 /* gs_instruments.dls */; };
@@ -268,6 +269,7 @@
 		C6D61DF32619A6A4000622C2 /* timidity.c in Sources */ = {isa = PBXBuildFile; fileRef = C6D61DE32619A6A4000622C2 /* timidity.c */; };
 		C6D61DF72619A6B3000622C2 /* midi_timidity.c in Sources */ = {isa = PBXBuildFile; fileRef = C6D61DF52619A6B2000622C2 /* midi_timidity.c */; };
 		C6D61DF82619A6B3000622C2 /* midi_tsf.c in Sources */ = {isa = PBXBuildFile; fileRef = C6D61DF62619A6B3000622C2 /* midi_tsf.c */; };
+		DEB43640D25FA42295328FA6 /* uibattle_modern.c in Sources */ = {isa = PBXBuildFile; fileRef = 0BDA34E53ECD2C771B6FE880 /* uibattle_modern.c */; };
 		F9BC4A0C6F1B983EB45414F3 /* libPods-SDLPal.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 2765B76B4AC93B4F654F1289 /* libPods-SDLPal.a */; };
 /* End PBXBuildFile section */
 
@@ -303,6 +305,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		0BDA34E53ECD2C771B6FE880 /* uibattle_modern.c */ = {isa = PBXFileReference; includeInIndex = 1; name = uibattle_modern.c; path = ../../../uibattle_modern.c; sourceTree = "<group>"; };
 		2765B76B4AC93B4F654F1289 /* libPods-SDLPal.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-SDLPal.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		57FB00E81B7A4FEA005FCF4C /* mame_opls.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = mame_opls.cpp; sourceTree = "<group>"; };
 		57FB00E91B7A4FEA005FCF4C /* mame_opls.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = mame_opls.h; sourceTree = "<group>"; };
@@ -391,7 +394,6 @@
 		71655062195BB372006E1227 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		71655064195BB372006E1227 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
 		71655068195BB372006E1227 /* SDLPal-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "SDLPal-Info.plist"; sourceTree = "<group>"; };
-		C65A10001ED9AF3C006C7A7C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		7165507D195BB3D8006E1227 /* Icon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = Icon.png; sourceTree = "<group>"; };
 		716551E5195BB6DA006E1227 /* binfile.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = binfile.cpp; sourceTree = "<group>"; };
 		716551E6195BB6DA006E1227 /* binfile.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = binfile.h; sourceTree = "<group>"; };
@@ -502,6 +504,10 @@
 		71AA357F1A0BCA4E00793FFF /* util.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = util.mm; sourceTree = "<group>"; };
 		71DCB6941ED9CBB000F120DB /* aviplay.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = aviplay.c; path = ../../../aviplay.c; sourceTree = "<group>"; };
 		71DCB6951ED9CBB000F120DB /* aviplay.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = aviplay.h; path = ../../../aviplay.h; sourceTree = "<group>"; };
+		98D8C279DB9A6897DB786DAC /* autoplay.c */ = {isa = PBXFileReference; includeInIndex = 1; name = autoplay.c; path = ../../../autoplay.c; sourceTree = "<group>"; };
+		A7F0C0D02E5A000200000002 /* video_gpu.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = video_gpu.c; path = ../../../video_gpu.c; sourceTree = "<group>"; };
+		A7F0C0D02E5A000200000003 /* video_gpu.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = video_gpu.h; path = ../../../video_gpu.h; sourceTree = "<group>"; };
+		A7F0C0D02E5A000200000004 /* video_gpu_shaders.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = video_gpu_shaders.h; path = ../../../video_gpu_shaders.h; sourceTree = "<group>"; };
 		C60C92202F2F39A400F44BD3 /* paldebug.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = paldebug.h; path = ../../../paldebug.h; sourceTree = "<group>"; };
 		C60C92232F2F39B000F44BD3 /* paldebug.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = paldebug.c; path = ../../../paldebug.c; sourceTree = "<group>"; };
 		C6153B9E1EEE2ECD00DFFCAA /* Base */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = Base; path = Base.lproj/Localizable.strings; sourceTree = "<group>"; };
@@ -529,10 +535,8 @@
 		C635057D1EA6578700186049 /* native_midi.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = native_midi.m; path = ../iOS/SDLPal/SDLPal/native_midi.m; sourceTree = "<group>"; };
 		C639993820459A8A005B20CE /* video_glsl.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = video_glsl.c; path = ../../../video_glsl.c; sourceTree = "<group>"; };
 		C639993A20459A9A005B20CE /* video_glsl.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = video_glsl.h; path = ../../../video_glsl.h; sourceTree = "<group>"; };
-		A7F0C0D02E5A000200000002 /* video_gpu.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = video_gpu.c; path = ../../../video_gpu.c; sourceTree = "<group>"; };
-		A7F0C0D02E5A000200000003 /* video_gpu.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = video_gpu.h; path = ../../../video_gpu.h; sourceTree = "<group>"; };
-		A7F0C0D02E5A000200000004 /* video_gpu_shaders.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = video_gpu_shaders.h; path = ../../../video_gpu_shaders.h; sourceTree = "<group>"; };
 		C65060B220FAA77B00397B73 /* glslp.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = glslp.c; path = ../../../glslp.c; sourceTree = "<group>"; };
+		C65A10001ED9AF3C006C7A7C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		C66C6CA21ECCB73100CE10C1 /* SDLPal_AppDelegate.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SDLPal_AppDelegate.h; sourceTree = "<group>"; };
 		C66C6CA31ECCB73100CE10C1 /* SDLPal_AppDelegate.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = SDLPal_AppDelegate.m; sourceTree = "<group>"; };
 		C67162F422EB2E0D0093995B /* defines.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = defines.h; path = ../../../defines.h; sourceTree = "<group>"; };
@@ -1065,6 +1069,8 @@
 				C622BE6A1E474C01000C8970 /* palcfg.c */,
 				C622BE6F1E474CA9000C8970 /* overlay.c */,
 				C60C92232F2F39B000F44BD3 /* paldebug.c */,
+				98D8C279DB9A6897DB786DAC /* autoplay.c */,
+				0BDA34E53ECD2C771B6FE880 /* uibattle_modern.c */,
 			);
 			path = SDLPal;
 			sourceTree = "<group>";
@@ -1900,6 +1906,8 @@
 				71AA35801A0BCA4E00793FFF /* util.mm in Sources */,
 				C629A56B208643D30015C93C /* nuked_opl.c in Sources */,
 				C6CFDF2023A859F800DEB8F9 /* NLSF_del_dec_quant.c in Sources */,
+				AAD93BEF03801513DA7AF1B4 /* autoplay.c in Sources */,
+				DEB43640D25FA42295328FA6 /* uibattle_modern.c in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1996,7 +2004,7 @@
 				CODE_SIGN_ENTITLEMENTS = SDLPal/sdlpal.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = D9G8MY5FB5;
 				GCC_PRECOMPILE_PREFIX_HEADER = NO;
 				GCC_PREFIX_HEADER = "";
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -2027,7 +2035,8 @@
 					"$(inherited)",
 					"-Wl,-e,_sdlpal_main",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = io.github.sdlpal;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jhz.pal98hd;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -2045,7 +2054,7 @@
 				CODE_SIGN_ENTITLEMENTS = SDLPal/sdlpal.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = D9G8MY5FB5;
 				GCC_PRECOMPILE_PREFIX_HEADER = NO;
 				GCC_PREFIX_HEADER = "";
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -2075,7 +2084,8 @@
 					"$(inherited)",
 					"-Wl,-e,_sdlpal_main",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = io.github.sdlpal;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jhz.pal98hd;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				TARGETED_DEVICE_FAMILY = "1,2";

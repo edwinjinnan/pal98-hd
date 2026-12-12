@@ -424,16 +424,23 @@ PAL_RNGBlitToSurface(
    // NULL for it. Only with SDLPAL_GPU_VERIFY=1 does a surface have both, and then both
    // run, the pixels getting the software result to compare with.
    //
-   pImage = VIDEO_GPU_BeginPartialImage(lpDstSurface);
-   if (pImage != NULL)
+   // 满屏画布：320x200 的帧画进安全区（四周在 PAL_RNGPlay 开头涂黑）。
+   //
    {
-      PAL_RNGDecodeFrame(rng, length, pImage, 320, 2);
-      VIDEO_GPU_EndPartialImage(lpDstSurface);
-   }
+      int ox = VIDEO_IsCanvasSurface(lpDstSurface) ? g_iSafeX : 0;
+      int oy = VIDEO_IsCanvasSurface(lpDstSurface) ? g_iSafeY : 0;
 
-   if (lpDstSurface->pixels != NULL)
-   {
-      PAL_RNGDecodeFrame(rng, length, (BYTE *)lpDstSurface->pixels, lpDstSurface->pitch, 1);
+      pImage = VIDEO_GPU_BeginPartialImage(lpDstSurface);
+      if (pImage != NULL)
+      {
+         PAL_RNGDecodeFrame(rng, length, pImage, 320, 2);
+         VIDEO_GPU_EndPartialImage(lpDstSurface, ox, oy);
+      }
+
+      if (lpDstSurface->pixels != NULL)
+      {
+         PAL_RNGDecodeFrame(rng, length, (BYTE *)lpDstSurface->pixels + oy * lpDstSurface->pitch + ox, lpDstSurface->pitch, 1);
+      }
    }
 
    return 0;
@@ -477,6 +484,14 @@ PAL_RNGPlay(
    //
    if (iEndFrame > 0) iEndFrame++;
 
+   //
+   // 满屏画布：过场只占安全区，四周涂黑
+   //
+   VIDEO_FillOutsideSafeArea(gpScreen, 0);
+   VIDEO_HD_SetAmbient(TRUE);   // 高清：四周不留黑，用当前帧放大模糊铺满（present_hd.frag u_amb）
+   UTIL_LogOutput(LOGLEVEL_WARNING, "[RNG] play %d frames %d..%d speed %d palette %d night %d\n",
+      iNumRNG, iStartFrame, iEndFrame, iSpeed, gpGlobals->wNumPalette, gpGlobals->fNightPalette ? 1 : 0);
+
    for (double iTime = SDL_GetPerformanceCounter(); rng && buf && iStartFrame != iEndFrame; iStartFrame++)
    {
       iTime += iDelay;
@@ -492,6 +507,9 @@ PAL_RNGPlay(
          //
          break;
       }
+
+      // 高清：盖上超分好的这一帧（满屏画布时连四周一起盖满：宽底板或放大裁边）；盖不满才用模糊铺底
+      VIDEO_HD_SetAmbient(!VIDEO_HD_RNGFrame(gpScreen, iNumRNG, iStartFrame));
 
       //
       // Update the screen
@@ -514,6 +532,7 @@ PAL_RNGPlay(
 	  PAL_DelayUntilPC(iTime);
    }
 
+   VIDEO_HD_SetAmbient(FALSE);
    fclose(fp);
    free(rng);
    free(buf);

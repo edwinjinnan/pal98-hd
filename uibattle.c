@@ -20,6 +20,8 @@
 //
 
 #include "main.h"
+
+static INT g_iModernRow = 0;   // 现代面板当前选中的行（MODERNROW）
 #include "fight.h"
 
 extern WORD g_rgPlayerPos[3][3][2];
@@ -62,6 +64,7 @@ PAL_PlayerInfoBox(
    BYTE            bPoisonColor;
    int             i, iPartyIndex;
    WORD            wMaxLevel, w;
+   BOOL            fInk;
 
    const BYTE      rgStatusPos[kStatusAll][2] =
    {
@@ -105,6 +108,8 @@ PAL_PlayerInfoBox(
    //
    // Draw the box
    //
+   // 现代界面（2026-12-11）：小卡框在高清层换成国风羊皮纸面板，数字用墨色（kNumColorInk），不画计时条
+   fInk = PAL_ModernUI() && VIDEO_HD_RegisterPanelRLE(PAL_SpriteGetFrame(gpSpriteUI, SPRITENUM_PLAYERINFOBOX));
    PAL_RLEBlitToSurface(PAL_SpriteGetFrame(gpSpriteUI, SPRITENUM_PLAYERINFOBOX),
       gpScreen, pos);
 
@@ -162,6 +167,7 @@ PAL_PlayerInfoBox(
    }
 
 #ifndef PAL_CLASSIC
+   if (!fInk) {
    //
    // Draw a border for the Time Meter
    //
@@ -202,39 +208,40 @@ PAL_PlayerInfoBox(
       rect.h = 4;
       VIDEO_FillRect(gpScreen, &rect, bTimeMeterColor);
    }
+   }
 #endif
 
    //
    // Draw the HP and MP value
    //
 #ifdef PAL_CLASSIC
-   PAL_RLEBlitToSurface(PAL_SpriteGetFrame(gpSpriteUI, SPRITENUM_SLASH), gpScreen,
+   PAL_RLEBlitToSurface(fInk ? PAL_ModernDigitRLE(10) : PAL_SpriteGetFrame(gpSpriteUI, SPRITENUM_SLASH), gpScreen,
       PAL_XY(PAL_X(pos) + 49, PAL_Y(pos) + 6));
    PAL_DrawNumber(gpGlobals->g.PlayerRoles.rgwMaxHP[wPlayerRole], 4,
-      PAL_XY(PAL_X(pos) + 47, PAL_Y(pos) + 8), kNumColorYellow, kNumAlignRight);
+      PAL_XY(PAL_X(pos) + 47, PAL_Y(pos) + 8), fInk ? kNumColorInk : kNumColorYellow, kNumAlignRight);
    PAL_DrawNumber(gpGlobals->g.PlayerRoles.rgwHP[wPlayerRole], 4,
-      PAL_XY(PAL_X(pos) + 26, PAL_Y(pos) + 5), kNumColorYellow, kNumAlignRight);
+      PAL_XY(PAL_X(pos) + 26, PAL_Y(pos) + 5), fInk ? kNumColorInk : kNumColorYellow, kNumAlignRight);
 
-   PAL_RLEBlitToSurface(PAL_SpriteGetFrame(gpSpriteUI, SPRITENUM_SLASH), gpScreen,
+   PAL_RLEBlitToSurface(fInk ? PAL_ModernDigitRLE(10) : PAL_SpriteGetFrame(gpSpriteUI, SPRITENUM_SLASH), gpScreen,
       PAL_XY(PAL_X(pos) + 49, PAL_Y(pos) + 22));
    PAL_DrawNumber(gpGlobals->g.PlayerRoles.rgwMaxMP[wPlayerRole], 4,
-      PAL_XY(PAL_X(pos) + 47, PAL_Y(pos) + 24), kNumColorCyan, kNumAlignRight);
+      PAL_XY(PAL_X(pos) + 47, PAL_Y(pos) + 24), fInk ? kNumColorInk : kNumColorCyan, kNumAlignRight);
    PAL_DrawNumber(gpGlobals->g.PlayerRoles.rgwMP[wPlayerRole], 4,
-      PAL_XY(PAL_X(pos) + 26, PAL_Y(pos) + 21), kNumColorCyan, kNumAlignRight);
+      PAL_XY(PAL_X(pos) + 26, PAL_Y(pos) + 21), fInk ? kNumColorInk : kNumColorCyan, kNumAlignRight);
 #else
-   PAL_RLEBlitToSurface(PAL_SpriteGetFrame(gpSpriteUI, SPRITENUM_SLASH), gpScreen,
+   PAL_RLEBlitToSurface(fInk ? PAL_ModernDigitRLE(10) : PAL_SpriteGetFrame(gpSpriteUI, SPRITENUM_SLASH), gpScreen,
       PAL_XY(PAL_X(pos) + 49, PAL_Y(pos) + 14));
    PAL_DrawNumber(gpGlobals->g.PlayerRoles.rgwMaxHP[wPlayerRole], 4,
-      PAL_XY(PAL_X(pos) + 47, PAL_Y(pos) + 16), kNumColorYellow, kNumAlignRight);
+      PAL_XY(PAL_X(pos) + 47, PAL_Y(pos) + 16), fInk ? kNumColorInk : kNumColorYellow, kNumAlignRight);
    PAL_DrawNumber(gpGlobals->g.PlayerRoles.rgwHP[wPlayerRole], 4,
-      PAL_XY(PAL_X(pos) + 26, PAL_Y(pos) + 13), kNumColorYellow, kNumAlignRight);
+      PAL_XY(PAL_X(pos) + 26, PAL_Y(pos) + 13), fInk ? kNumColorInk : kNumColorYellow, kNumAlignRight);
 
-   PAL_RLEBlitToSurface(PAL_SpriteGetFrame(gpSpriteUI, SPRITENUM_SLASH), gpScreen,
+   PAL_RLEBlitToSurface(fInk ? PAL_ModernDigitRLE(10) : PAL_SpriteGetFrame(gpSpriteUI, SPRITENUM_SLASH), gpScreen,
       PAL_XY(PAL_X(pos) + 49, PAL_Y(pos) + 24));
    PAL_DrawNumber(gpGlobals->g.PlayerRoles.rgwMaxMP[wPlayerRole], 4,
-      PAL_XY(PAL_X(pos) + 47, PAL_Y(pos) + 26), kNumColorCyan, kNumAlignRight);
+      PAL_XY(PAL_X(pos) + 47, PAL_Y(pos) + 26), fInk ? kNumColorInk : kNumColorCyan, kNumAlignRight);
    PAL_DrawNumber(gpGlobals->g.PlayerRoles.rgwMP[wPlayerRole], 4,
-      PAL_XY(PAL_X(pos) + 26, PAL_Y(pos) + 23), kNumColorCyan, kNumAlignRight);
+      PAL_XY(PAL_X(pos) + 26, PAL_Y(pos) + 23), fInk ? kNumColorInk : kNumColorCyan, kNumAlignRight);
 #endif
 
    //
@@ -388,7 +395,16 @@ PAL_BattleUIDrawMiscMenu(
    //
    // Draw the box
    //
-   PAL_CreateBox(PAL_XY(2, 20), 4, PAL_MenuTextMaxWidth(rgMenuItem, sizeof(rgMenuItem)/sizeof(MENUITEM)) - 1, 0, FALSE);
+   // 现代面板在左下角，杂项菜单挪到它右边
+   const int dx = PAL_ModernUI() ? 92 : 0;
+   if (PAL_ModernUI())
+   {
+      LPCWSTR rgText[5];
+      for (i = 0; i < 5; i++) rgText[i] = PAL_GetWord(rgMenuItem[i].wNumWord);
+      PAL_ModernList(352, 604, 220, rgText, NULL, 5, wCurrentItem, !fConfirmed);
+      return;
+   }
+   PAL_CreateBox(PAL_XY(2 + dx, 20), 4, PAL_MenuTextMaxWidth(rgMenuItem, sizeof(rgMenuItem)/sizeof(MENUITEM)) - 1, 0, FALSE);
 
    //
    // Draw the menu items
@@ -409,7 +425,7 @@ PAL_BattleUIDrawMiscMenu(
          }
       }
 
-      PAL_DrawText(PAL_GetWord(rgMenuItem[i].wNumWord), rgMenuItem[i].pos, bColor, TRUE, FALSE, FALSE);
+      PAL_DrawText(PAL_GetWord(rgMenuItem[i].wNumWord), PAL_XY(PAL_X(rgMenuItem[i].pos) + dx, PAL_Y(rgMenuItem[i].pos)), bColor, TRUE, FALSE, FALSE);
    }
 }
 
@@ -436,6 +452,14 @@ PAL_BattleUIMiscMenuUpdate(
    // Draw the menu
    //
    PAL_BattleUIDrawMiscMenu(g_iCurMiscMenuItem, FALSE);
+
+   //
+   // 触屏：点中哪行就选哪行并确认
+   //
+   {
+      int t = PAL_ModernListTakeTouch();
+      if (t >= 0 && t <= 4) { g_iCurMiscMenuItem = t; g_InputState.dwKeyPress = kKeySearch; }
+   }
 
    //
    // Process inputs
@@ -500,16 +524,24 @@ PAL_BattleUIMiscItemSubMenuUpdate(
    // Draw the menu
    //
 #ifdef PAL_CLASSIC
-   PAL_BattleUIDrawMiscMenu(1, TRUE);
+   if (!PAL_ModernUI()) PAL_BattleUIDrawMiscMenu(1, TRUE);
 #else
    PAL_BattleUIDrawMiscMenu(0, TRUE);
 #endif
-   PAL_CreateBox(PAL_XY(30, 50), 1, PAL_MenuTextMaxWidth(rgMenuItem, 2) - 1, 0, FALSE);
+   // 现代面板在左下角，道具子菜单挪到它右边
+   const int dx = PAL_ModernUI() ? 64 : 0;
+   if (PAL_ModernUI())
+   {
+      LPCWSTR rgText[2] = { PAL_GetWord(rgMenuItem[0].wNumWord), PAL_GetWord(rgMenuItem[1].wNumWord) };
+      PAL_ModernList(352, 604, 200, rgText, NULL, 2, g_iCurSubMenuItem, TRUE);
+   }
+   else
+   PAL_CreateBox(PAL_XY(30 + dx, 50), 1, PAL_MenuTextMaxWidth(rgMenuItem, 2) - 1, 0, FALSE);
 
    //
    // Draw the menu items
    //
-   for (i = 0; i < 2; i++)
+   for (i = 0; i < 2 && !PAL_ModernUI(); i++)
    {
       bColor = MENUITEM_COLOR;
 
@@ -518,7 +550,15 @@ PAL_BattleUIMiscItemSubMenuUpdate(
          bColor = MENUITEM_COLOR_SELECTED;
       }
 
-      PAL_DrawText(PAL_GetWord(rgMenuItem[i].wNumWord), rgMenuItem[i].pos, bColor, TRUE, FALSE, FALSE);
+      PAL_DrawText(PAL_GetWord(rgMenuItem[i].wNumWord), PAL_XY(PAL_X(rgMenuItem[i].pos) + dx, PAL_Y(rgMenuItem[i].pos)), bColor, TRUE, FALSE, FALSE);
+   }
+
+   //
+   // 触屏：点中哪行就选哪行并确认
+   //
+   {
+      int t = PAL_ModernListTakeTouch();
+      if (t == 0 || t == 1) { g_iCurSubMenuItem = t; g_InputState.dwKeyPress = kKeySearch; }
    }
 
    //
@@ -800,6 +840,11 @@ PAL_BattleUIUpdate(
 
 --*/
 {
+   if (PAL_ModernUI())
+   {
+      VIDEO_HDUI_Begin();   // 现代面板：每次刷新重画高清界面层
+   }
+
    int              i, j, x, y;
    WORD             wPlayerRole, w;
    static int       s_iFrame = 0;
@@ -922,8 +967,15 @@ PAL_BattleUIUpdate(
             w = 0;
          }
 
-         PAL_PlayerInfoBox(PAL_XY(91 + 77 * i, 165), wPlayerRole,
-            w, j, FALSE);
+         if (PAL_ModernUI())
+         {
+            PAL_ModernPlayerCard(i, gpGlobals->wMaxPartyMemberIndex + 1, wPlayerRole);
+         }
+         else
+         {
+            PAL_PlayerInfoBox(PAL_XY(91 + 77 * i, 165), wPlayerRole,
+               w, j, FALSE);
+         }
       }
    }
 
@@ -1028,6 +1080,20 @@ PAL_BattleUIUpdate(
       //
       // Draw the icons
       //
+      if (PAL_ModernUI())
+      {
+         //
+         // 现代面板：竖排指令列表（uibattle_modern.c）。原版 0–2 号动作（攻击/仙术/合击）照旧放在
+         // wSelectedAction 里，下面原版的确认处理直接沿用；道具/防御/逃跑/其他另行处理。
+         //
+         BOOL rgfValid[kModernRowCount] = { TRUE, FALSE, FALSE, TRUE, TRUE, TRUE, TRUE };
+         rgfValid[kModernRowMagic] = PAL_BattleUIIsActionValid(kBattleUIActionMagic);
+         rgfValid[kModernRowCoop] = PAL_BattleUIIsActionValid(kBattleUIActionCoopMagic);
+         g_iModernRow = PAL_ModernBattleMenu(rgfValid, rgfValid[kModernRowCoop],
+            g_Battle.UI.MenuState == kBattleMenuMain);
+         g_Battle.UI.wSelectedAction = (g_iModernRow <= kModernRowCoop) ? (WORD)g_iModernRow : 0;
+      }
+      else
       {
          if (g_Battle.UI.MenuState == kBattleMenuMain)
          {
@@ -1078,11 +1144,36 @@ PAL_BattleUIUpdate(
                   gpScreen, rgItems[i].pos, 0x10, -4);
             }
          }
+      }
 
+      {
          switch (g_Battle.UI.MenuState)
          {
          case kBattleMenuMain:
-            if (g_InputState.dwKeyPress & kKeySearch)
+            if ((g_InputState.dwKeyPress & kKeySearch) && PAL_ModernUI() && g_iModernRow > kModernRowCoop)
+            {
+               switch (g_iModernRow)
+               {
+               case kModernRowItem:
+                  g_Battle.UI.MenuState = kBattleMenuMiscItemSubMenu;
+                  break;
+
+               case kModernRowDefend:
+                  g_Battle.UI.wActionType = kBattleActionDefend;
+                  PAL_BattleCommitAction(FALSE);
+                  break;
+
+               case kModernRowFlee:
+                  g_Battle.UI.wActionType = kBattleActionFlee;
+                  PAL_BattleCommitAction(FALSE);
+                  break;
+
+               default:
+                  g_Battle.UI.MenuState = kBattleMenuMisc;
+                  break;
+               }
+            }
+            else if (g_InputState.dwKeyPress & kKeySearch)
             {
                switch (g_Battle.UI.wSelectedAction)
                {
@@ -1509,6 +1600,25 @@ PAL_BattleUIUpdate(
             gpScreen, PAL_XY(x, y), 7);
       }
 
+      //
+      // 触屏：每只活着的敌人按当前帧精灵外框登记（原版坐标 ×4 = 界面设计坐标）；点中哪只就选哪只并确认
+      //
+      if (PAL_TouchTargetTake(&j) && j >= 0 && j < MAX_ENEMIES_IN_TEAM && g_Battle.rgEnemy[j].wObjectID != 0)
+      {
+         g_Battle.UI.iSelectedIndex = j;
+         g_InputState.dwKeyPress = kKeySearch;
+      }
+      for (i = 0; i < MAX_ENEMIES_IN_TEAM; i++)
+      {
+         LPCBITMAPRLE f;
+         int          w, h;
+         if (g_Battle.rgEnemy[i].wObjectID == 0) continue;
+         f = PAL_SpriteGetFrame(g_Battle.rgEnemy[i].lpSprite, g_Battle.rgEnemy[i].wCurrentFrame);
+         w = PAL_RLEGetWidth(f); h = PAL_RLEGetHeight(f);
+         PAL_TouchTargetAdd((PAL_X(g_Battle.rgEnemy[i].pos) - w / 2) * 4, (PAL_Y(g_Battle.rgEnemy[i].pos) - h) * 4,
+            w * 4, h * 4, PAL_TouchTargetPick, i);
+      }
+
       if (g_InputState.dwKeyPress & kKeyMenu)
       {
          g_Battle.UI.state = kBattleUISelectMove;
@@ -1574,6 +1684,20 @@ PAL_BattleUIUpdate(
       y = g_rgPlayerPos[gpGlobals->wMaxPartyMemberIndex][g_Battle.UI.iSelectedIndex][1] - 67;
 
       PAL_RLEBlitToSurface(PAL_SpriteGetFrame(gpSpriteUI, j), gpScreen, PAL_XY(x, y));
+
+      //
+      // 触屏：点中哪个角色（站位脚下往上 64 像素高、48 宽）就选谁并确认
+      //
+      if (PAL_TouchTargetTake(&j) && j >= 0 && j <= gpGlobals->wMaxPartyMemberIndex)
+      {
+         g_Battle.UI.iSelectedIndex = j;
+         g_InputState.dwKeyPress = kKeySearch;
+      }
+      for (i = 0; i <= gpGlobals->wMaxPartyMemberIndex; i++)
+      {
+         PAL_TouchTargetAdd((g_rgPlayerPos[gpGlobals->wMaxPartyMemberIndex][i][0] - 24) * 4,
+            (g_rgPlayerPos[gpGlobals->wMaxPartyMemberIndex][i][1] - 64) * 4, 48 * 4, 72 * 4, PAL_TouchTargetPick, i);
+      }
 
       if (g_InputState.dwKeyPress & kKeyMenu)
       {

@@ -95,10 +95,14 @@ PAL_GameUpdate(
 
          if (p->sState < 0)
          {
-            if (p->x < PAL_X(gpGlobals->viewport) ||
-               p->x > PAL_X(gpGlobals->viewport) + 320 ||
-               p->y < PAL_Y(gpGlobals->viewport) ||
-               p->y > PAL_Y(gpGlobals->viewport) + 320)
+            //
+            // 出了画面才复活。满屏画布：画面是整个画布（视口往左上让出安全区偏移，宽高 W x H）。
+            // 原版 y 方向写成 + 320 是笔误，按画面高改正。
+            //
+            if (p->x < PAL_X(gpGlobals->viewport) - g_iSafeX ||
+               p->x > PAL_X(gpGlobals->viewport) - g_iSafeX + g_iCanvasW ||
+               p->y < PAL_Y(gpGlobals->viewport) - g_iSafeY ||
+               p->y > PAL_Y(gpGlobals->viewport) - g_iSafeY + g_iCanvasH)
             {
                p->sState = abs(p->sState);
                p->wCurrentFrameNum = 0;

@@ -584,6 +584,8 @@ PAL_BattleMakeScene(
 --*/
 {
    PAL_BattleDrawBackground();
+   PAL_ModernInkBoxClear();
+   PAL_TouchTargetsClear();   // 触屏点选目标：重画场景时之前的菜单都关了
 
    if (g_Battle.fSpriteAddLock)
    {

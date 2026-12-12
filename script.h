@@ -34,6 +34,13 @@ PAL_RunTriggerScript(
    WORD           wEventObjectID
 );
 
+INT
+PAL_CollectDescLines(
+   WORD           wScript,
+   LPCWSTR       *rgLine,
+   INT            nMax
+);
+
 WORD
 PAL_RunAutoScript(
    WORD           wScriptEntry,

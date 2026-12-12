@@ -210,6 +210,12 @@ PAL_CreateBoxWithShadow(
       lpBox = PAL_CreateBoxInternal(&rect);
    }
 
+   if (PAL_ModernUI())
+   {
+      PAL_ModernBox(rect.x, rect.y, rect.w - nShadowOffset, rect.h - nShadowOffset);
+      return lpBox;
+   }
+
    //
    // Border takes 2 additional rows and columns...
    //
@@ -315,6 +321,12 @@ PAL_CreateSingleLineBoxWithShadow(
       //
       lpBox = PAL_CreateBoxInternal(&rect);
    }
+
+   if (PAL_ModernUI())
+   {
+      PAL_ModernBox(rect.x, rect.y, rect.w - nShadowOffset, rect.h - nShadowOffset);
+      return lpBox;
+   }
    xSaved = rect.x;
 
    //
@@ -389,12 +401,23 @@ PAL_DeleteBox(
    rect.h = lpBox->wHeight;
 
    VIDEO_CopySurface(lpBox->lpSavedArea, NULL, gpScreen, &rect);
+   PAL_ModernInkBoxRemove(rect.x, rect.y, rect.w, rect.h);
 
    //
    // Free the memory used by the box
    //
    VIDEO_FreeSurface(lpBox->lpSavedArea);
    free(lpBox);
+}
+
+static int g_iMenuTouchIdx = -1;
+
+static VOID
+PAL_ReadMenuTouch(
+   int idx
+)
+{
+   g_iMenuTouchIdx = idx;
 }
 
 WORD
@@ -468,6 +491,7 @@ PAL_ReadMenu(
       (*lpfnMenuItemChanged)(rgMenuItem[wDefaultItem].wValue);
    }
 
+   g_iMenuTouchIdx = -1;
    while (TRUE)
    {
       PAL_ClearKeyState();
@@ -481,7 +505,45 @@ PAL_ReadMenu(
             rgMenuItem[wCurrentItem].pos, MENUITEM_COLOR_SELECTED, FALSE, TRUE, FALSE);
       }
 
+      //
+      // 触屏：每项登记点选矩形（原版坐标 ×4 = 界面设计坐标）；先清空，只留当前这个菜单的项
+      //
+      PAL_TouchTargetsClear();
+      for (i = 0; i < nMenuItem; i++)
+      {
+         if (rgMenuItem[i].fEnabled)
+         {
+            int tw = PAL_TextWidth(PAL_GetWord(rgMenuItem[i].wNumWord));
+            PAL_TouchTargetAdd((PAL_X(rgMenuItem[i].pos) - 4) * 4, (PAL_Y(rgMenuItem[i].pos) - 3) * 4,
+               (SDL_max(tw, 32) + 8) * 4, 20 * 4, PAL_ReadMenuTouch, i);
+         }
+      }
+
       PAL_ProcessEvent();
+
+      //
+      // 点到哪项就直接选中那项并确认（原生触屏）：高亮直接跳过去（重画新旧两项、通知回调），同一轮就确认
+      //
+      if (g_iMenuTouchIdx >= 0 && g_iMenuTouchIdx < nMenuItem)
+      {
+         if (g_iMenuTouchIdx != wCurrentItem)
+         {
+            g_bRenderPaused = TRUE;
+            PAL_DrawText(PAL_GetWord(rgMenuItem[wCurrentItem].wNumWord), rgMenuItem[wCurrentItem].pos,
+               rgMenuItem[wCurrentItem].fEnabled ? bLabelColor : MENUITEM_COLOR_INACTIVE, FALSE, TRUE, FALSE);
+            wCurrentItem = (WORD)g_iMenuTouchIdx;
+            PAL_DrawText(PAL_GetWord(rgMenuItem[wCurrentItem].wNumWord), rgMenuItem[wCurrentItem].pos,
+               rgMenuItem[wCurrentItem].fEnabled ? MENUITEM_COLOR_SELECTED : MENUITEM_COLOR_SELECTED_INACTIVE, FALSE, TRUE, FALSE);
+            g_bRenderPaused = FALSE;
+            VIDEO_UpdateScreen(NULL);
+            if (lpfnMenuItemChanged != NULL)
+            {
+               (*lpfnMenuItemChanged)(rgMenuItem[wCurrentItem].wValue);
+            }
+         }
+         g_InputState.dwKeyPress = (g_InputState.dwKeyPress & ~(kKeyUp | kKeyDown | kKeyLeft | kKeyRight)) | kKeySearch;
+         g_iMenuTouchIdx = -1;
+      }
 
       if (g_InputState.dwKeyPress & (kKeyDown | kKeyRight))
       {
@@ -678,7 +740,7 @@ PAL_DrawNumber(
 
    for (i = 0; i < 10; i++)
    {
-      rglpBitmap[i] = PAL_SpriteGetFrame(gpSpriteUI, (UINT)x + i);
+      rglpBitmap[i] = (color == kNumColorInk) ? PAL_ModernDigitRLE(i) : PAL_SpriteGetFrame(gpSpriteUI, (UINT)x + i);
    }
 
    i = iNum;

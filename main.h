@@ -53,6 +53,8 @@
 #include "game.h"
 #include "midi.h"
 #include "aviplay.h"
+#include "autoplay.h"
+#include "uibattle_modern.h"
 
 VOID
 PAL_Shutdown(

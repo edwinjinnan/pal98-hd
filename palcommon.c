@@ -20,6 +20,7 @@
 //
 
 #include "palcommon.h"
+#include "video.h"
 #include "video_gpu.h"
 #include "global.h"
 #include "palcfg.h"
@@ -90,6 +91,13 @@ PAL_RLEBlitToSurfaceWithShadow(
    {
       return -1;
    }
+
+   //
+   // 安全区坐标 -> 画布坐标（画到画布尺寸的表面时加原点，见 video.h）
+   //
+   pos = VIDEO_OriginPos(lpDstSurface, pos);
+   dx = PAL_X(pos);
+   dy = PAL_Y(pos);
 
    if (VIDEO_GPU_DrawRLE(lpBitmapRLE, lpDstSurface, pos, bShadow ? kGPUDrawShadow : kGPUDrawNormal, 0, 0))
    {
@@ -294,6 +302,13 @@ PAL_RLEBlitWithColorShift(
    {
       return -1;
    }
+
+   //
+   // 安全区坐标 -> 画布坐标（画到画布尺寸的表面时加原点，见 video.h）
+   //
+   pos = VIDEO_OriginPos(lpDstSurface, pos);
+   dx = PAL_X(pos);
+   dy = PAL_Y(pos);
 
    if (VIDEO_GPU_DrawRLE(lpBitmapRLE, lpDstSurface, pos, kGPUDrawColorShift, iColorShift, 0))
    {
@@ -504,6 +519,13 @@ PAL_RLEBlitMonoColor(
       return -1;
    }
 
+   //
+   // 安全区坐标 -> 画布坐标（画到画布尺寸的表面时加原点，见 video.h）
+   //
+   pos = VIDEO_OriginPos(lpDstSurface, pos);
+   dx = PAL_X(pos);
+   dy = PAL_Y(pos);
+
    if (VIDEO_GPU_DrawRLE(lpBitmapRLE, lpDstSurface, pos, kGPUDrawMonoColor, iColorShift, bColor))
    {
       return 0;
@@ -668,11 +690,26 @@ PAL_FBPBlitToSurface(
    LPBYTE            lpBitmapFBP,
    SDL_Surface      *lpDstSurface
 )
+{
+   return PAL_FBPBlitToSurfaceEx(lpBitmapFBP, lpDstSurface, TRUE);
+}
+
+extern VOID PAL_ModernInkBoxClear(VOID);   // uibattle_modern.c（palcommon.c 不含 main.h）
+
+INT
+PAL_FBPBlitToSurfaceEx(
+   LPBYTE            lpBitmapFBP,
+   SDL_Surface      *lpDstSurface,
+   BOOL              fClampEdges
+)
 /*++
   Purpose:
 
     Blit an uncompressed bitmap in FBP.MKF to an SDL surface.
-    NOTE: Assume the surface is already locked, and the surface is a 8-bit 320x200 one.
+    NOTE: Assume the surface is already locked, and the surface is a 8-bit canvas-sized one.
+
+    满屏画布：320x200 的图画进安全区；安全区外 fClampEdges 时用图的边缘像素向外延伸填满
+    （战斗背景、菜单底图），否则填 0 号色（片尾、开场「四周黑」）。画布就是 320x200 时和原版一样。
 
   Parameters:
 
@@ -680,17 +717,19 @@ PAL_FBPBlitToSurface(
 
     [OUT] lpDstSurface - pointer to the destination SDL surface.
 
+    [IN]  fClampEdges - how to fill the canvas outside the safe area.
+
   Return value:
 
     0 = success, -1 = error.
 
 --*/
 {
-   int       x, y;
+   int       x, y, sx, sy;
    LPBYTE    p;
+   if (lpDstSurface == gpScreen) PAL_ModernInkBoxClear();   // 整屏画图（状态页等）：之前的国风框都没了
 
-   if (lpBitmapFBP == NULL || lpDstSurface == NULL ||
-      lpDstSurface->w != 320 || lpDstSurface->h != 200)
+   if (lpBitmapFBP == NULL || lpDstSurface == NULL || !VIDEO_IsCanvasSurface(lpDstSurface))
    {
       return -1;
    }
@@ -698,17 +737,30 @@ PAL_FBPBlitToSurface(
    //
    // simply copy everything to the surface
    //
-   if (VIDEO_GPU_WriteImage(lpDstSurface, lpBitmapFBP))
+   if (VIDEO_GPU_WriteImage(lpDstSurface, lpBitmapFBP, g_iSafeX, g_iSafeY, fClampEdges))
    {
       return 0;
    }
 
-   for (y = 0; y < 200; y++)
+   for (y = 0; y < lpDstSurface->h; y++)
    {
       p = (LPBYTE)(lpDstSurface->pixels) + y * lpDstSurface->pitch;
-      for (x = 0; x < 320; x++)
+      sy = y - g_iSafeY;
+      for (x = 0; x < lpDstSurface->w; x++)
       {
-         *(p++) = *(lpBitmapFBP++);
+         sx = x - g_iSafeX;
+         if (sx >= 0 && sx < 320 && sy >= 0 && sy < 200)
+         {
+            *(p++) = lpBitmapFBP[sy * 320 + sx];
+         }
+         else if (fClampEdges)
+         {
+            *(p++) = lpBitmapFBP[SDL_clamp(sy, 0, 199) * 320 + SDL_clamp(sx, 0, 319)];
+         }
+         else
+         {
+            *(p++) = 0;
+         }
       }
    }
 

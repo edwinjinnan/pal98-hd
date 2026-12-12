@@ -55,8 +55,9 @@
 # define DXIL_BLOB(name) NULL, 0
 #endif
 
-#define SCREEN_WIDTH     320
-#define SCREEN_HEIGHT    200
+// 画布（原版像素）随屏幕比例定，启动时由 video.c 定好（VIDEO_Startup），之后不变。16:10 时是 320x200。
+#define SCREEN_WIDTH     g_iCanvasW
+#define SCREEN_HEIGHT    g_iCanvasH
 #define SCREEN_PIXELS    (SCREEN_WIDTH * SCREEN_HEIGHT)
 #define PALETTE_ENTRIES  256
 #define PALETTE_BYTES    (PALETTE_ENTRIES * 4)
@@ -71,7 +72,10 @@
 #define VERTEX_RING      (MAX_INSTANCES * 8 * (int)sizeof(GPUINSTANCE))
 #define MAX_BAND_RECTS   16
 #define MAX_SHOWN_RECTS  (1 + 3 * MAX_BAND_RECTS)
-#define PARTIAL_BYTES    (SCREEN_PIXELS * 2)
+// 局部图（RNG 过场的一帧）固定 320x200，占图集左上角，画到目标表面的安全区里。
+#define PARTIAL_WIDTH    320
+#define PARTIAL_HEIGHT   200
+#define PARTIAL_BYTES    (PARTIAL_WIDTH * PARTIAL_HEIGHT * 2)
 
 #define FNV_OFFSET       0xCBF29CE484222325ULL
 #define FNV_PRIME        0x100000001B3ULL
@@ -86,6 +90,7 @@ typedef struct tagGPUSURFACE
 {
    SDL_Surface          *pSurface;
    SDL_GPUTexture       *pTexture;
+   SDL_GPUTexture       *pHD;      // 高清副本（RGBA，放大 gHD.iScale 倍），高清层关闭时为 NULL
    struct tagGPUSURFACE *pNext;
 } GPUSURFACE;
 
@@ -209,6 +214,17 @@ static struct
    DWORD                    dwDownloads;
    DWORD                    dwDownloadMismatches;
 } gGPU;
+
+static SDL_GPUShader *VIDEO_GPU_CreateShader(const unsigned char *pSPIRV, unsigned int uiSPIRVLen,
+   const unsigned char *pMSL, unsigned int uiMSLLen, const unsigned char *pDXIL, unsigned int uiDXILLen,
+   SDL_GPUShaderStage stage, Uint32 uiSamplers, Uint32 uiUniformBuffers);
+static SDL_GPUGraphicsPipeline *VIDEO_GPU_CreatePipeline(SDL_GPUShader *pFragmentShader,
+   SDL_GPUTextureFormat format, BOOL fBlend);
+static SDL_GPUTexture *VIDEO_GPU_CreateTexture(SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage,
+   Uint32 uiWidth, Uint32 uiHeight);
+
+#include "video_gpu_hd_shaders.h"
+#include "video_gpu_hd.inc"
 
 static SDL_GPUCommandBuffer *
 VIDEO_GPU_TryCommands(
@@ -419,7 +435,7 @@ VIDEO_GPU_FlushBatch(
    SDL_GPUCommandBuffer *pCommands;
    SDL_GPUCopyPass      *pCopyPass;
    BYTE                 *pMapped;
-   Uint32                uiOffset, uiInstanceBytes;
+   Uint32                uiOffset, uiInstanceBytes, uiHDBytes;
    int                   i;
 
    if (gGPU.nInstances == 0 && gGPU.nUploads == 0 && gGPU.nShadowAreas == 0)
@@ -429,10 +445,15 @@ VIDEO_GPU_FlushBatch(
 
    pCommands = VIDEO_GPU_Commands();
    uiInstanceBytes = gGPU.nInstances * sizeof(GPUINSTANCE);
+   uiHDBytes = gHD.iScale ? gGPU.nInstances * sizeof(GPUHDINSTANCE) : 0;
 
-   pMapped = VIDEO_GPU_RingMap(gGPU.uiStageUsed + uiInstanceBytes, &uiOffset);
+   pMapped = VIDEO_GPU_RingMap(gGPU.uiStageUsed + uiInstanceBytes + uiHDBytes, &uiOffset);
    memcpy(pMapped, gGPU.pStage, gGPU.uiStageUsed);
    memcpy(pMapped + gGPU.uiStageUsed, gGPU.pInstances, uiInstanceBytes);
+   if (uiHDBytes)
+   {
+      memcpy(pMapped + gGPU.uiStageUsed + uiInstanceBytes, gHD.pInstances, uiHDBytes);
+   }
    SDL_UnmapGPUTransferBuffer(gGPU.pDevice, gGPU.pRing);
 
    pCopyPass = SDL_BeginGPUCopyPass(pCommands);
@@ -478,6 +499,10 @@ VIDEO_GPU_FlushBatch(
 
       SDL_CopyGPUTextureToTexture(pCopyPass, &source, &destination, pArea->w, pArea->h, 1, false);
    }
+   if (uiHDBytes)
+   {
+      VIDEO_GPU_HDDrawBatch(pCommands, pCopyPass, uiOffset + gGPU.uiStageUsed + uiInstanceBytes);
+   }
    SDL_EndGPUCopyPass(pCopyPass);
 
    if (gGPU.nInstances > 0)
@@ -513,6 +538,11 @@ VIDEO_GPU_FlushBatch(
       SDL_EndGPURenderPass(pPass);
 
       gGPU.uiVertexOffset += uiInstanceBytes;
+
+      if (uiHDBytes)
+      {
+         VIDEO_GPU_HDDrawBatch(pCommands, NULL, 0);
+      }
    }
 
    gGPU.nInstances = 0;
@@ -714,6 +744,16 @@ VIDEO_GPU_CreateSurface(
    }
    pEntry->pSurface = pSurface;
 
+   if (gHD.iScale)
+   {
+      pEntry->pHD = VIDEO_GPU_CreateTexture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+         SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, iWidth * gHD.iScale, iHeight * gHD.iScale);
+      if (pEntry->pHD != NULL)
+      {
+         VIDEO_GPU_HDClear(pEntry->pHD);
+      }
+   }
+
    while (*ppLast != NULL)
    {
       ppLast = &(*ppLast)->pNext;
@@ -751,6 +791,10 @@ VIDEO_GPU_UnregisterSurface(
          gGPU.pBatchTarget = NULL;
       }
       SDL_ReleaseGPUTexture(gGPU.pDevice, pEntry->pTexture);
+      if (pEntry->pHD != NULL)
+      {
+         SDL_ReleaseGPUTexture(gGPU.pDevice, pEntry->pHD);
+      }
       *ppEntry = pEntry->pNext;
       SDL_free(pEntry);
    }
@@ -929,18 +973,27 @@ VIDEO_GPU_ReadSurface(
 BOOL
 VIDEO_GPU_WriteImage(
    SDL_Surface    *pSurface,
-   const BYTE     *pIndices
+   const BYTE     *pIndices,
+   INT             x,
+   INT             y,
+   BOOL            fClampEdges
 )
 /*++
   Purpose:
 
-    Replace all of a surface with an image decoded on the CPU.
+    Replace all of a surface with a 320x200 image decoded on the CPU, placed at (x, y).
+    The rest of the surface gets the image's edge pixels stretched outwards
+    (fClampEdges), or palette entry 0.
 
   Parameters:
 
     [OUT] pSurface - the surface.
 
-    [IN]  pIndices - the palette indices of the image, with no gaps between the rows.
+    [IN]  pIndices - the palette indices of the image, 320x200 with no gaps between the rows.
+
+    [IN]  x, y - where the image goes.
+
+    [IN]  fClampEdges - how to fill the rest.
 
   Return value:
 
@@ -962,12 +1015,38 @@ VIDEO_GPU_WriteImage(
 
    uiBytes = pSurface->w * pSurface->h;
    pMapped = VIDEO_GPU_RingMap(uiBytes, &uiOffset);
-   memcpy(pMapped, pIndices, uiBytes);
+   if (x == 0 && y == 0 && pSurface->w == PARTIAL_WIDTH && pSurface->h == PARTIAL_HEIGHT)
+   {
+      memcpy(pMapped, pIndices, uiBytes);
+   }
+   else
+   {
+      int i, j;
+      for (j = 0; j < pSurface->h; j++)
+      {
+         int sy = j - y;
+         for (i = 0; i < pSurface->w; i++)
+         {
+            int sx = i - x;
+            if (sx >= 0 && sx < PARTIAL_WIDTH && sy >= 0 && sy < PARTIAL_HEIGHT)
+               pMapped[j * pSurface->w + i] = pIndices[sy * PARTIAL_WIDTH + sx];
+            else if (fClampEdges)
+               pMapped[j * pSurface->w + i] = pIndices[SDL_clamp(sy, 0, PARTIAL_HEIGHT - 1) * PARTIAL_WIDTH + SDL_clamp(sx, 0, PARTIAL_WIDTH - 1)];
+            else
+               pMapped[j * pSurface->w + i] = 0;
+         }
+      }
+   }
    SDL_UnmapGPUTransferBuffer(gGPU.pDevice, gGPU.pRing);
 
    pCopyPass = SDL_BeginGPUCopyPass(VIDEO_GPU_Commands());
    VIDEO_GPU_UploadRegion(pCopyPass, gGPU.pRing, uiOffset, pEntry->pTexture, 0, 0, pSurface->w, pSurface->h);
    SDL_EndGPUCopyPass(pCopyPass);
+
+   if (gHD.iScale)
+   {
+      VIDEO_GPU_HDWriteImage(pEntry, pIndices, x, y, fClampEdges);
+   }
 
    return !gGPU.fVerify;
 }
@@ -1015,8 +1094,8 @@ VIDEO_GPU_BeginPartialImage(
    pUpload->offset = gGPU.uiStageUsed;
    pUpload->x = 0;
    pUpload->y = 0;
-   pUpload->w = SCREEN_WIDTH;
-   pUpload->h = SCREEN_HEIGHT;
+   pUpload->w = PARTIAL_WIDTH;
+   pUpload->h = PARTIAL_HEIGHT;
 
    gGPU.uiStageUsed += PARTIAL_BYTES;
 
@@ -1074,11 +1153,34 @@ VIDEO_GPU_AddInstance(
    pInstance->shift = (Uint8)(iShift + 128);
    pInstance->color = (Uint8)iColor;
    pInstance->unused = 0;
+
+   if (gHD.iScale)
+   {
+      GPUHDINSTANCE *pHD = &gHD.pInstances[gGPU.nInstances - 1];
+      memcpy(pHD, pInstance, offsetof(GPUHDINSTANCE, hd));
+      pHD->hd = gHD.fPending ? gHD.bPending : 0;
+      pHD->hdX = gHD.fPending ? gHD.wPendingX : 0;
+      pHD->hdY = gHD.fPending ? gHD.wPendingY : 0;
+
+      //
+      // 有高清图的精灵（人物、敌人、道具、头像）不再画进原版层：否则高清图透明、原版不透明的地方会
+      // 透出原版的像素描边（人物边上一圈黑色方块）。原版层这里保持背景，高清图就能用 AI 自己的平滑轮廓。
+      // 地图地块（2）、字（3）照常画原版层。只在高清层开着时生效，关掉高清层一切照原版。
+      //
+      if (gHD.fPending && gHD.bPending == 1 && !gHD.fHidden)
+      {
+         pInstance->w = 0;
+         pInstance->h = 0;
+      }
+   }
+   gHD.fPending = FALSE;
 }
 
 VOID
 VIDEO_GPU_EndPartialImage(
-   SDL_Surface    *pSurface
+   SDL_Surface    *pSurface,
+   INT             x,
+   INT             y
 )
 /*++
   Purpose:
@@ -1089,13 +1191,15 @@ VIDEO_GPU_EndPartialImage(
 
     [OUT] pSurface - the surface.
 
+    [IN]  x, y - where its top left corner goes on the surface.
+
   Return value:
 
     None.
 
 --*/
 {
-   VIDEO_GPU_AddInstance(VIDEO_GPU_FindSurface(pSurface), 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0, 0, kGPUDrawNormal, 0, 0);
+   VIDEO_GPU_AddInstance(VIDEO_GPU_FindSurface(pSurface), x, y, PARTIAL_WIDTH, PARTIAL_HEIGHT, 0, 0, kGPUDrawNormal, 0, 0);
 
    //
    // The next image goes to the same part of the atlas.
@@ -1118,8 +1222,8 @@ VIDEO_GPU_AtlasRewind(
 {
    static const ATLASSHELVES rgEmpty[2] =
    {
-      { SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_WIDTH, 0,             0 },
-      { 0,            ATLAS_SIZE,    0,            SCREEN_HEIGHT, 0 },
+      { PARTIAL_WIDTH, PARTIAL_HEIGHT, PARTIAL_WIDTH, 0,              0 },
+      { 0,             ATLAS_SIZE,     0,             PARTIAL_HEIGHT, 0 },
    };
 
    memcpy(gGPU.rgShelves, rgEmpty, sizeof(rgEmpty));
@@ -1232,7 +1336,7 @@ VIDEO_GPU_AtlasAdd(
 
     [IN]  w - width of the image, at most ATLAS_SIZE. All its pixels must fit in STAGE_BYTES.
 
-    [IN]  h - height of the image, at most ATLAS_SIZE - SCREEN_HEIGHT.
+    [IN]  h - height of the image, at most ATLAS_SIZE - PARTIAL_HEIGHT.
 
     [OUT] ppEntry - the new atlas entry.
 
@@ -1252,7 +1356,7 @@ VIDEO_GPU_AtlasAdd(
    {
       //
       // An empty atlas always has room: below the partial image it is ATLAS_SIZE wide and
-      // ATLAS_SIZE - SCREEN_HEIGHT high.
+      // ATLAS_SIZE - PARTIAL_HEIGHT high.
       //
       VIDEO_GPU_AtlasReset();
       VIDEO_GPU_AtlasPlace(w, h, &x, &y);
@@ -1324,7 +1428,7 @@ VIDEO_GPU_CacheRLE(
    UINT        uiLen = uiWidth * uiRows, i, j, n;
    BYTE        T;
 
-   if (uiWidth > ATLAS_SIZE || uiRows > ATLAS_SIZE - SCREEN_HEIGHT || uiLen * 2 > STAGE_BYTES)
+   if (uiWidth > ATLAS_SIZE || uiRows > ATLAS_SIZE - PARTIAL_HEIGHT || uiLen * 2 > STAGE_BYTES)
    {
       return NULL;
    }
@@ -1526,6 +1630,10 @@ VIDEO_GPU_DrawRLE(
    pData += (pData[0] == 0x02 && pData[1] == 0x00 && pData[2] == 0x00 && pData[3] == 0x00) ? 8 : 4;
 
    pEntry = VIDEO_GPU_CacheRLE(lpBitmapRLE, pData, uiWidth, SDL_min(uiHeight, (UINT)(pDst->h - y)));
+   if (pEntry != NULL && gHD.iScale)
+   {
+      VIDEO_GPU_HDPrepareRLE(lpBitmapRLE, uiWidth, uiHeight, pDst, x, y);
+   }
    if (pEntry == NULL)
    {
       SDL_Rect visible;
@@ -1669,6 +1777,10 @@ VIDEO_GPU_DrawGlyph(
    }
    pEntry = pSlot;
 
+   if (gHD.iScale)
+   {
+      VIDEO_GPU_HDPrepareGlyph(dwKey, iWidth, iHeight, iSrcX);
+   }
    VIDEO_GPU_AddInstance(pTarget, x, y, iSrcWidth, pEntry->h, pEntry->x + iSrcX, pEntry->y,
       kGPUDrawGlyph, 0, bColor);
 
@@ -1789,6 +1901,10 @@ VIDEO_GPU_Blit(
    {
       VIDEO_GPU_FlushBatch();
       VIDEO_GPU_CopyRegion(pSource->pTexture, &area, pTarget->pTexture, &position);
+      if (gHD.iScale)
+      {
+         VIDEO_GPU_HDCopy(pSource->pHD, &area, pTarget->pHD, &position);
+      }
    }
 
    return !gGPU.fVerify;
@@ -1849,6 +1965,19 @@ VIDEO_GPU_ShiftBackground(
    params.shift = iShift;
    VIDEO_GPU_RunEffect(pTarget, pSource->pTexture, pSource->pTexture, &params);
 
+   if (gHD.iScale && pSource->pHD != NULL && pTarget->pHD != NULL)
+   {
+      SDL_GPUTexture *pFirst = pSource->pHD;
+      if (pSource == pTarget)
+      {
+         SDL_Rect  all = { 0, 0, pSrc->w, pSrc->h };
+         SDL_Point origin = { 0, 0 };
+         VIDEO_GPU_HDCopy(pSource->pHD, &all, gHD.pScratch, &origin);
+         pFirst = gHD.pScratch;
+      }
+      VIDEO_GPU_HDRunEffect(pTarget->pHD, pFirst, &params);
+   }
+
    return !gGPU.fVerify;
 }
 
@@ -1885,6 +2014,14 @@ VIDEO_GPU_ApplyWave(
    }
    VIDEO_GPU_RunEffect(pTarget, gGPU.pScratch, gGPU.pScratch, &params);
 
+   if (gHD.iScale && pTarget->pHD != NULL)
+   {
+      SDL_Rect  all = { 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT };
+      SDL_Point origin = { 0, 0 };
+      VIDEO_GPU_HDCopy(pTarget->pHD, &all, gHD.pScratch, &origin);
+      VIDEO_GPU_HDRunEffect(pTarget->pHD, gHD.pScratch, &params);
+   }
+
    return !gGPU.fVerify;
 }
 
@@ -1920,6 +2057,11 @@ VIDEO_GPU_CrossFadeStep(
    params.step = fStep ? 1 : 0;
    VIDEO_GPU_RunEffect(pTarget, pSource->pTexture, gGPU.pScratch, &params);
 
+   if (gHD.iScale && pSource->pHD != NULL && pTarget->pHD != NULL && pSource != pTarget)
+   {
+      VIDEO_GPU_HDRunEffect(pTarget->pHD, pSource->pHD, &params);
+   }
+
    return !gGPU.fVerify;
 }
 
@@ -1946,6 +2088,11 @@ VIDEO_GPU_SwitchStep(
    params.phase = iPhase;
    params.pitch = pDst->pitch;
    VIDEO_GPU_RunEffect(pTarget, pSource->pTexture, pSource->pTexture, &params);
+
+   if (gHD.iScale && pSource->pHD != NULL && pTarget->pHD != NULL && pSource != pTarget)
+   {
+      VIDEO_GPU_HDRunEffect(pTarget->pHD, pSource->pHD, &params);
+   }
 
    return !gGPU.fVerify;
 }
@@ -2016,6 +2163,20 @@ VIDEO_GPU_OnSetPalette(
 
    memcpy(gGPU.rgPalette, rgPalette, PALETTE_BYTES);
    SDL_zero(gGPU.fade);
+
+   //
+   // 淡出结束时游戏把调色板设成全黑来「黑屏」，原版层因此全黑；高清层不查调色板，会以全亮度闪出
+   // 旧场景/新场景（切场景时闪一下）。全黑调色板 = 淡到 0 的那一步，高清层也按此压黑。
+   //
+   {
+      int i;
+      for (i = 0; i < PALETTE_ENTRIES && rgPalette[i].r < 4 && rgPalette[i].g < 4 && rgPalette[i].b < 4; i++);
+      if (i == PALETTE_ENTRIES)
+      {
+         gGPU.fade.mode = kPaletteFadeScale;
+         gGPU.fade.step = 0;
+      }
+   }
    return TRUE;
 }
 
@@ -2289,6 +2450,10 @@ VIDEO_GPU_WriteScreen(
    VIDEO_GPU_FlushBatch();
 
    VIDEO_GPU_CopyRegion(pEntry->pTexture, &area, gGPU.pIndexTexture, &position);
+   if (gHD.iScale)
+   {
+      VIDEO_GPU_HDCopy(pEntry->pHD, &area, gHD.pIndex, &position);
+   }
 
    if (gGPU.fVerify)
    {
@@ -2332,7 +2497,7 @@ VIDEO_GPU_SetBlackBand(
 
 --*/
 {
-   static const SDL_Rect screen = { 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT };
+   const SDL_Rect        screen = { 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT };
    SDL_Rect              band;
 
    if (!SDL_GetRectIntersection(pRect, &screen, &band))
@@ -2387,7 +2552,12 @@ VIDEO_GPU_CalcViewport(
 
    if (gConfig.fKeepAspectRatio)
    {
-      double aspect = (double)gConfig.dwTextureWidth / (double)gConfig.dwTextureHeight;
+      //
+      // 满屏画布：画面比例跟着画布走（TextureWidth/Height 设的像素宽高比修正仍按 16:10 时的倍数保留），
+      // 画布 320x200 时和原来一样。
+      //
+      double aspect = (double)gConfig.dwTextureWidth / (double)gConfig.dwTextureHeight *
+         ((double)SCREEN_WIDTH / SCREEN_HEIGHT) / (320.0 / 200.0);
 
       if (iWidth > iHeight * aspect)
       {
@@ -2517,7 +2687,11 @@ VIDEO_GPU_Display(
 {
    SDL_Rect viewport = VIDEO_GPU_CalcViewport(uiWidth, uiHeight);
 
-   if (gGPU.iFilter != kFilterNone)
+   if (VIDEO_GPU_HDDrawCRT(pCommands, pSwapchain, &viewport, pImage, uiImageWidth, uiImageHeight))
+   {
+      // 复古 CRT 滤镜已画好
+   }
+   else if (gGPU.iFilter != kFilterNone)
    {
       //
       // Like the OpenGL filters, these sample according to ScaleQuality.
@@ -2853,6 +3027,84 @@ VIDEO_GPU_Present(
       nShown = VIDEO_GPU_SubtractRect(rgShown, nShown, MAX_SHOWN_RECTS, &gGPU.rgBlackBand[i]);
    }
 
+   if (gHD.iScale && !gHD.fHidden)
+   {
+      SDL_GPUTextureSamplerBinding hdBindings[6];
+      HDPRESENTPARAMS              params;
+      int                          sc = gHD.iScale;
+
+      memcpy(hdBindings, bindings, sizeof(bindings));
+      hdBindings[3].texture = gHD.pIndex;
+      hdBindings[3].sampler = gGPU.pNearestSampler;
+      hdBindings[4].texture = gHD.pGBuf;
+      hdBindings[4].sampler = gGPU.pNearestSampler;
+      hdBindings[5].texture = gHDUI.pTex ? gHDUI.pTex : gHD.pGBuf;
+      hdBindings[5].sampler = gGPU.pNearestSampler;
+      SDL_zero(params);
+      params.mode = gGPU.fade.mode;
+      params.step = gGPU.fade.step;
+      params.color = gGPU.fade.color;
+      params.scale = sc;
+      params.tint = gHD.fTint;
+      if (VIDEO_GPU_HDUpdateGBuf())
+      {
+         VIDEO_GPU_HDFillLightParams(&params);
+      }
+      params.ui = VIDEO_HDUI_Upload();
+      params.safe[0] = (float)(g_iSafeX * sc);
+      params.safe[1] = (float)(g_iSafeY * sc);
+      params.amb[0] = gHD.fAmbient ? 1.0f : 0.0f;
+      params.amb[1] = 0.55f;                 // 铺底亮度
+      params.amb[2] = 14.0f * sc;            // 模糊半径（高清像素）
+      params.amb[3] = 1.06f;                 // 比刚好盖满再放大一点，边缘不露原帧的硬边
+      VIDEO_HD_FXFrame(&params);
+      SDL_PushGPUFragmentUniformData(pCommands, 0, &params, sizeof(params));
+
+      target.texture = gHD.pScreen;
+      pPass = SDL_BeginGPURenderPass(pCommands, &target, 1, NULL);
+      SDL_BindGPUGraphicsPipeline(pPass, gHD.pPresentPipeline);
+      SDL_BindGPUFragmentSamplers(pPass, 0, hdBindings, 6);
+      for (i = 0; i < nShown; i++)
+      {
+         SDL_Rect scaled = { rgShown[i].x * sc, rgShown[i].y * sc, rgShown[i].w * sc, rgShown[i].h * sc };
+         SDL_SetGPUScissor(pPass, &scaled);
+         SDL_DrawGPUPrimitives(pPass, 3, 1, 0, 0);
+      }
+      SDL_EndGPURenderPass(pPass);
+
+      //
+      // 截图时顺便把同一帧的原版画面也合成出来，存成 <名字>.orig.bmp，便于逐帧对比；
+      // 逐帧校验（SDLPAL_GPU_VERIFY）比的也是这张原版画面，所以校验时每帧都合成。
+      //
+      if (gHD.szCapture[0] != '\0' || gGPU.fVerify)
+      {
+         SDL_PushGPUFragmentUniformData(pCommands, 0, &gGPU.fade, sizeof(gGPU.fade));
+         target.texture = gGPU.pScreenTexture;
+         pPass = SDL_BeginGPURenderPass(pCommands, &target, 1, NULL);
+         SDL_BindGPUGraphicsPipeline(pPass, gGPU.pPalettePipeline);
+         SDL_BindGPUFragmentSamplers(pPass, 0, bindings, 3);
+         for (i = 0; i < nShown; i++)
+         {
+            SDL_SetGPUScissor(pPass, &rgShown[i]);
+            SDL_DrawGPUPrimitives(pPass, 3, 1, 0, 0);
+         }
+         SDL_EndGPURenderPass(pPass);
+      }
+
+      VIDEO_GPU_EndFrame(gHD.pScreen, SCREEN_WIDTH * sc, SCREEN_HEIGHT * sc, TRUE);
+      if (gHD.szCapture[0] != '\0')
+      {
+         char szHD[PAL_MAX_PATH];
+         SDL_strlcpy(szHD, gHD.szCapture, sizeof(szHD));
+         SDL_snprintf(gHD.szCapture, sizeof(gHD.szCapture), "%s.orig.bmp", szHD);
+         VIDEO_GPU_HDCapture(gGPU.pScreenTexture, SCREEN_WIDTH, SCREEN_HEIGHT);
+         SDL_strlcpy(gHD.szCapture, szHD, sizeof(gHD.szCapture));
+      }
+      VIDEO_GPU_HDCapture(gHD.pScreen, SCREEN_WIDTH * sc, SCREEN_HEIGHT * sc);
+      gHD.dwFrames++;
+      return;
+   }
+
    pPass = SDL_BeginGPURenderPass(pCommands, &target, 1, NULL);
    SDL_BindGPUGraphicsPipeline(pPass, gGPU.pPalettePipeline);
    SDL_BindGPUFragmentSamplers(pPass, 0, bindings, 3);
@@ -2864,6 +3116,11 @@ VIDEO_GPU_Present(
    SDL_EndGPURenderPass(pPass);
 
    VIDEO_GPU_EndFrame(gGPU.pScreenTexture, SCREEN_WIDTH, SCREEN_HEIGHT, TRUE);
+   if (gHD.iScale && gHD.szCapture[0] != '\0')
+   {
+      VIDEO_GPU_HDCapture(gGPU.pScreenTexture, SCREEN_WIDTH, SCREEN_HEIGHT);   // 原版画面下的自动截图
+   }
+   VIDEO_GPU_HDCapture(gGPU.pScreenTexture, SCREEN_WIDTH, SCREEN_HEIGHT);
 }
 
 VOID
@@ -3272,6 +3529,8 @@ VIDEO_GPU_Init(
    }
 
    UTIL_LogOutput(LOGLEVEL_DEBUG, "SDL_GPU backend:%s\n", SDL_GetGPUDeviceDriver(gGPU.pDevice));
+
+   VIDEO_GPU_HDInit();
    if (gGPU.fVerify)
    {
       UTIL_LogOutput(LOGLEVEL_WARNING, "[GPUVERIFY] comparing every frame with software drawing\n");
@@ -3564,6 +3823,176 @@ VIDEO_GPU_SetOverlay(
 
    SDL_ReleaseGPUTransferBuffer(gGPU.pDevice, pBuffer);
    SDL_DestroySurface(pRGBA);
+}
+
+static SDL_Surface *
+VIDEO_HD_LoadRGBA(
+   const char *pszPath
+)
+{
+   SDL_Surface *pRaw = STBIMG_Load(pszPath), *p;
+   if (pRaw == NULL) return NULL;
+   p = SDL_ConvertSurface(pRaw, SDL_PIXELFORMAT_RGBA32);
+   SDL_DestroySurface(pRaw);
+   return p;
+}
+
+SDL_Surface *
+VIDEO_HD_AVIFrame(
+   const char *pszAvi,
+   int         iFrame
+)
+/*++
+  视频（AVI）高清帧：<美术包>/avi/<文件名去扩展名，小写>/<帧号 4 位，从 0 起>.jpg（tools/avi_hd.py 生成）。
+  有就读进来、等比放大盖满画布比例、居中裁掉溢出，返回内部缓存的 XRGB8888 表面（直接按自身分辨率上屏）；
+  没有高清帧返回 NULL（照旧放原版 288x180 帧）。
+--*/
+{
+   static SDL_Surface *s_pOut = NULL;
+   char         name[64];
+   const char  *b = pszAvi, *p;
+   int          n = 0, W, H, cw, ch;
+   SDL_Surface *pFrame;
+   SDL_Rect     src;
+
+   if (!gHD.iScale || pszAvi == NULL) return NULL;
+   for (p = pszAvi; *p; p++) if (*p == '/' || *p == '\\') b = p + 1;
+   for (p = b; *p && *p != '.' && n < (int)sizeof(name) - 1; p++) name[n++] = (char)SDL_tolower((unsigned char)*p);
+   name[n] = '\0';
+   pFrame = VIDEO_HD_LoadRGBA(PAL_va(0, "%s/avi/%s/%04d.jpg", gHD.szArt, name, iFrame));
+   if (pFrame == NULL) return NULL;
+   W = pFrame->w; H = pFrame->h;
+   cw = W; ch = W * g_iCanvasH / g_iCanvasW;
+   if (ch > H) { ch = H; cw = H * g_iCanvasW / g_iCanvasH; }
+   src.x = (W - cw) / 2; src.y = (H - ch) / 2; src.w = cw; src.h = ch;
+   if (s_pOut == NULL || s_pOut->w != cw || s_pOut->h != ch)
+   {
+      if (s_pOut) SDL_DestroySurface(s_pOut);
+      s_pOut = SDL_CreateSurface(cw, ch, SDL_PIXELFORMAT_XRGB8888);
+   }
+   if (s_pOut) SDL_BlitSurface(pFrame, &src, s_pOut, NULL);
+   SDL_DestroySurface(pFrame);
+   return s_pOut;
+}
+
+BOOL
+VIDEO_HD_RNGFrame(
+   SDL_Surface *pSurface,
+   int          iNum,
+   int          iFrame
+)
+/*++
+  过场动画（RNG）高清 + 真满屏：每帧原版画完后，在 CPU 上拼一张画布大小的高清图传进屏幕高清副本。
+  - 帧：超分好的整帧 <美术包>/rng/<段>/<帧>.jpg（1280x800，tools/rng_sr.py）。
+  - 画布比 320x200 大（宽屏 / 胖屏）时：
+      该段有宽底板（rng/<段>/plate.jpg 1920x960 + plate_mask.png，tools/rng_plates.py，镜头不动的段）：
+        底板铺满画布，帧贴在安全区，再按蒙版把底板盖回接缝带——四周是真画面，不模糊；
+      没有底板（镜头在动的段）：帧等比放大到盖满画布、居中裁掉溢出部分。
+  - 透明度 0.6：present_hd.frag 里 > 0.5 用高清色，≤ 0.7 不打地图光。
+  返回整个画布是否已由高清图盖满（盖满就不需要模糊铺底）。夜间调色板下不换（超分帧是白天配色）、缺帧时返回 FALSE。
+--*/
+{
+   static int          s_iPlateNum = -2;
+   static SDL_Surface *s_pPlate = NULL, *s_pMask = NULL;
+   GPUSURFACE  *pEntry;
+   SDL_Surface *pFrame, *pOut;
+   int          s = gHD.iScale, CWd, CHt, SX, SY, FW, FH, j, i;
+
+   if (!s) return FALSE;
+   if (gpGlobals->fNightPalette) return FALSE;
+   pEntry = VIDEO_GPU_FindSurface(pSurface);
+   if (pEntry == NULL || pEntry->pHD == NULL) return FALSE;
+   pFrame = VIDEO_HD_LoadRGBA(PAL_va(0, "%s/rng/%04d/%04d.jpg", gHD.szArt, iNum, iFrame));
+   if (pFrame == NULL) return FALSE;
+   FW = PARTIAL_WIDTH * s; FH = PARTIAL_HEIGHT * s;
+   if (pFrame->w != FW || pFrame->h != FH)
+   {
+      SDL_Surface *pScaled = SDL_ScaleSurface(pFrame, FW, FH, SDL_SCALEMODE_LINEAR);
+      SDL_DestroySurface(pFrame);
+      pFrame = pScaled;
+      if (pFrame == NULL) return FALSE;
+   }
+   CWd = SCREEN_WIDTH * s; CHt = SCREEN_HEIGHT * s;
+   SX = g_iSafeX * s; SY = g_iSafeY * s;
+
+   if (CWd == FW && CHt == FH)
+   {
+      pOut = pFrame;
+      pFrame = NULL;
+   }
+   else
+   {
+      if (s_iPlateNum != iNum)
+      {
+         if (s_pPlate) SDL_DestroySurface(s_pPlate);
+         if (s_pMask) SDL_DestroySurface(s_pMask);
+         s_pPlate = VIDEO_HD_LoadRGBA(PAL_va(0, "%s/rng/%04d/plate.jpg", gHD.szArt, iNum));
+         s_pMask = VIDEO_HD_LoadRGBA(PAL_va(0, "%s/rng/%04d/plate_mask.png", gHD.szArt, iNum));
+         if (s_pPlate && s_pMask && (s_pPlate->w != 1920 || s_pPlate->h != 960 || s_pMask->w != 1920 || s_pMask->h != 960))
+         {
+            SDL_DestroySurface(s_pPlate); SDL_DestroySurface(s_pMask);
+            s_pPlate = s_pMask = NULL;
+         }
+         s_iPlateNum = iNum;
+      }
+      pOut = SDL_CreateSurface(CWd, CHt, SDL_PIXELFORMAT_RGBA32);
+      if (pOut == NULL) { SDL_DestroySurface(pFrame); return FALSE; }
+      if (s_pPlate && s_pMask)
+      {
+         //
+         // 底板 1920x960：中间 1280x800 对着帧（底板坐标 320..1600、80..880），按安全区位置对齐；画布超出底板的部分边缘延伸
+         //
+         int PX = SX - 320, PY = SY - 80;
+         for (j = 0; j < CHt; j++)
+         {
+            int          py = SDL_clamp(j - PY, 0, 959), fy = j - SY;
+            const BYTE  *pp = (const BYTE *)s_pPlate->pixels + py * s_pPlate->pitch;
+            const BYTE  *pm = (const BYTE *)s_pMask->pixels + py * s_pMask->pitch;
+            const BYTE  *pf = (fy >= 0 && fy < FH) ? (const BYTE *)pFrame->pixels + fy * pFrame->pitch : NULL;
+            BYTE        *po = (BYTE *)pOut->pixels + j * pOut->pitch;
+            for (i = 0; i < CWd; i++)
+            {
+               int px = SDL_clamp(i - PX, 0, 1919), fx = i - SX, c;
+               int m = (pf != NULL && fx >= 0 && fx < FW) ? pm[px * 4] : 255;
+               for (c = 0; c < 3; c++)
+               {
+                  int v = pp[px * 4 + c];
+                  if (m < 255) v = (pf[fx * 4 + c] * (255 - m) + v * m + 127) / 255;
+                  po[i * 4 + c] = (BYTE)v;
+               }
+            }
+         }
+      }
+      else
+      {
+         //
+         // 镜头在动：等比放大到盖满画布，居中裁边
+         //
+         double       k = SDL_max((double)CWd / FW, (double)CHt / FH);
+         int          bw = (int)(FW * k + 0.999), bh = (int)(FH * k + 0.999);
+         SDL_Surface *pBig = SDL_ScaleSurface(pFrame, bw, bh, SDL_SCALEMODE_LINEAR);
+         if (pBig == NULL) { SDL_DestroySurface(pOut); SDL_DestroySurface(pFrame); return FALSE; }
+         {
+            SDL_Rect src;
+            src.x = (bw - CWd) / 2; src.y = (bh - CHt) / 2; src.w = CWd; src.h = CHt;
+            SDL_SetSurfaceBlendMode(pBig, SDL_BLENDMODE_NONE);
+            SDL_BlitSurface(pBig, &src, pOut, NULL);
+         }
+         SDL_DestroySurface(pBig);
+      }
+      SDL_DestroySurface(pFrame);
+      SX = SY = 0;
+   }
+   for (j = 0; j < pOut->h; j++)
+   {
+      BYTE *p = (BYTE *)pOut->pixels + j * pOut->pitch;
+      for (i = 0; i < pOut->w; i++) p[i * 4 + 3] = 153;
+   }
+   VIDEO_GPU_FlushBatch();          // 先把这一帧的原版增量画完，再盖高清
+   VIDEO_GPU_HDUpload(pEntry->pHD, pOut, SX, SY);
+   SDL_DestroySurface(pOut);
+   gHD.dwHits++;
+   return TRUE;
 }
 
 #endif

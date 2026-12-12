@@ -2212,6 +2212,11 @@ PAL_BattleShowPlayerAttackAnim(
 
       VIDEO_UpdateScreen(NULL);
 
+      if (i == 0)
+      {
+         VIDEO_HD_Impact(0.35f, 60);   // 我方普攻命中：顿帧 + 轻震（高清画面、特效强度非「关」时）
+      }
+
       if (i == 1)
       {
          g_Battle.rgPlayer[wPlayerIndex].pos =
@@ -2332,6 +2337,41 @@ PAL_BattleShowPlayerUseItemAnim(
 
       PAL_BattleDelay(1, wObjectID, TRUE);
    }
+}
+
+static int s_iSummonFXMagic = -1;   // 召唤动画借普通法术动画播放时，动效按召唤本身的法术号配
+
+static VOID
+PAL_BattleFXCenter(
+   BOOL         fEnemies,
+   SHORT        sTarget,
+   int         *px,
+   int         *py
+)
+/*++
+  技能动效的镜头中心（原版坐标）：单体打目标身上，群体取所有目标的中点；脚底往上抬半个身子。
+--*/
+{
+   int i, n = 0, sx = 0, sy = 0;
+
+   if (fEnemies)
+   {
+      for (i = 0; i <= g_Battle.wMaxEnemyIndex; i++)
+      {
+         if (g_Battle.rgEnemy[i].wObjectID == 0 || (sTarget >= 0 && i != sTarget)) continue;
+         sx += PAL_X(g_Battle.rgEnemy[i].pos); sy += PAL_Y(g_Battle.rgEnemy[i].pos); n++;
+      }
+   }
+   else
+   {
+      for (i = 0; i <= gpGlobals->wMaxPartyMemberIndex; i++)
+      {
+         if (sTarget >= 0 && i != sTarget) continue;
+         sx += PAL_X(g_Battle.rgPlayer[i].pos); sy += PAL_Y(g_Battle.rgPlayer[i].pos); n++;
+      }
+   }
+   *px = n ? sx / n : 160;
+   *py = n ? sy / n - 25 : 100;
 }
 
 VOID
@@ -2492,6 +2532,9 @@ PAL_BattleShowPlayerDefMagicAnim(
    g_Battle.rgPlayer[wPlayerIndex].wCurrentFrame = 6;
    PAL_BattleDelay(1, 0, TRUE);
 
+   PAL_BattleFXCenter(FALSE, sTarget, &x, &y);
+   VIDEO_HD_SkillStart(iMagicNum, x, y);   // 辅助法术：只有柔和的元素调色
+
    for (i = 0; i < n; i++)
    {
       g_Battle.lpMagicBitmap = PAL_SpriteGetFrame(lpSpriteEffect, i);
@@ -2569,6 +2612,7 @@ PAL_BattleShowPlayerDefMagicAnim(
    }
 
    free(lpSpriteEffect);
+   VIDEO_HD_SkillEnd();
 
    for (i = 0; i < 6; i++)
    {
@@ -2633,6 +2677,7 @@ PAL_BattleShowPlayerOffMagicAnim(
 {
    LPSPRITE   lpSpriteEffect;
    int        l, iMagicNum, iEffectNum, n, i, k, x, y, wave, blow;
+   int        iFXMagic, iImpact;
    DWORD      dwTime = SDL_GetTicks();
    SHORT      sLayerOffset;
 
@@ -2666,6 +2711,14 @@ PAL_BattleShowPlayerOffMagicAnim(
    wave = gpGlobals->wScreenWave;
    gpGlobals->wScreenWave += gpGlobals->g.lprgMagic[iMagicNum].wWave;
 
+   //
+   // 高清技能动效：镜头中心移到目标、压暗、调色；命中帧闪白震屏（配置见 fx/skills.txt）
+   //
+   iFXMagic = (fSummon && s_iSummonFXMagic >= 0) ? s_iSummonFXMagic : iMagicNum;
+   iImpact = (gpGlobals->g.lprgMagic[iMagicNum].wShake > 0) ? l - gpGlobals->g.lprgMagic[iMagicNum].wShake : SDL_max(0, l - 3);
+   PAL_BattleFXCenter(TRUE, sTarget, &x, &y);
+   VIDEO_HD_SkillStart(iFXMagic, x, y);
+
    if (gConfig.fIsWIN95 && !fSummon && gpGlobals->g.lprgMagic[iMagicNum].wSound != 0)
    {
       AUDIO_PlaySound(gpGlobals->g.lprgMagic[iMagicNum].wSound);
@@ -2674,6 +2727,10 @@ PAL_BattleShowPlayerOffMagicAnim(
    for (i = 0; i < l; i++)
    {
       LPCBITMAPRLE *b = &g_Battle.lpMagicBitmap;
+      if (i == iImpact)
+      {
+         VIDEO_HD_SkillImpact(iFXMagic);
+      }
 	  if (!gConfig.fIsWIN95 && i == gpGlobals->g.lprgMagic[iMagicNum].wFireDelay && wPlayerIndex != (WORD)-1)
       {
          g_Battle.rgPlayer[wPlayerIndex].wCurrentFrame = 6;
@@ -2834,6 +2891,7 @@ PAL_BattleShowPlayerOffMagicAnim(
 
    gpGlobals->wScreenWave = wave;
    VIDEO_ShakeScreen(0, 0);
+   VIDEO_HD_SkillEnd();
 
    free(lpSpriteEffect);
 
@@ -2868,6 +2926,7 @@ PAL_BattleShowEnemyMagicAnim(
 {
    LPSPRITE   lpSpriteEffect;
    int        l, iMagicNum, iEffectNum, n, i, k, x, y, wave, blow;
+   int        iFXMagic, iImpact;
    DWORD      dwTime = SDL_GetTicks();
    SHORT      sLayerOffset;
 
@@ -2894,9 +2953,21 @@ PAL_BattleShowEnemyMagicAnim(
    wave = gpGlobals->wScreenWave;
    gpGlobals->wScreenWave += gpGlobals->g.lprgMagic[iMagicNum].wWave;
 
+   //
+   // 高清技能动效（敌方施法）：中心在我方目标
+   //
+   iFXMagic = iMagicNum;
+   iImpact = (gpGlobals->g.lprgMagic[iMagicNum].wShake > 0) ? l - gpGlobals->g.lprgMagic[iMagicNum].wShake : SDL_max(0, l - 3);
+   PAL_BattleFXCenter(FALSE, sTarget, &x, &y);
+   VIDEO_HD_SkillStart(iFXMagic, x, y);
+
    for (i = 0; i < l; i++)
    {
       LPCBITMAPRLE *b = &g_Battle.lpMagicBitmap;
+      if (i == iImpact)
+      {
+         VIDEO_HD_SkillImpact(iFXMagic);
+      }
 
       blow = ((g_Battle.iBlow > 0) ? RandomLong(0, g_Battle.iBlow) : RandomLong(g_Battle.iBlow, 0));
 
@@ -3059,6 +3130,7 @@ PAL_BattleShowEnemyMagicAnim(
 
    gpGlobals->wScreenWave = wave;
    VIDEO_ShakeScreen(0, 0);
+   VIDEO_HD_SkillEnd();
 
    free(lpSpriteEffect);
 
@@ -3183,7 +3255,9 @@ PAL_BattleShowPlayerSummonMagicAnim(
    //
    // Show the actual magic effect
    //
+   s_iSummonFXMagic = wMagicNum;
    PAL_BattleShowPlayerOffMagicAnim((WORD)-1, wEffectMagicID, -1, TRUE);
+   s_iSummonFXMagic = -1;
 }
 
 static VOID
@@ -3864,6 +3938,8 @@ PAL_BattlePlayerPerformAction(
 
       if (gpGlobals->g.lprgMagic[wMagicNum].wType == kMagicTypeSummon)
       {
+         VIDEO_HD_SkillCharge(wMagicNum, PAL_X(g_Battle.rgPlayer[wPlayerIndex].pos),
+            PAL_Y(g_Battle.rgPlayer[wPlayerIndex].pos) - 25);
          PAL_BattleShowPlayerPreMagicAnim(wPlayerIndex, TRUE);
          PAL_BattleShowPlayerSummonMagicAnim((WORD)-1, wObject);
       }
@@ -4181,6 +4257,8 @@ PAL_BattlePlayerPerformAction(
 
       sTarget = FIGHT_DetectMagicTargetChange(wMagicNum, sTarget);
 
+      VIDEO_HD_SkillCharge(wMagicNum, PAL_X(g_Battle.rgPlayer[wPlayerIndex].pos),
+         PAL_Y(g_Battle.rgPlayer[wPlayerIndex].pos) - 25);   // 大招蓄力：压暗、推镜到施法者、速度线
       PAL_BattleShowPlayerPreMagicAnim(wPlayerIndex,
          (gpGlobals->g.lprgMagic[wMagicNum].wType == kMagicTypeSummon));
 
@@ -4896,6 +4974,10 @@ PAL_BattleEnemyPerformAction(
          }
 
          PAL_BattleDelay(1, 0, FALSE);
+         if (i == 0)
+         {
+            VIDEO_HD_Impact(0.3f, 50);   // 敌方法术打中我方
+         }
       }
 
       g_Battle.rgEnemy[wEnemyIndex].wCurrentFrame = 0;
@@ -5084,6 +5166,10 @@ PAL_BattleEnemyPerformAction(
          AUDIO_PlaySound(iSound);
       }
       PAL_BattleDelay(1, 0, FALSE);
+      if (!fAutoDefend)
+      {
+         VIDEO_HD_Impact(0.4f, 60);   // 敌方普攻打中我方
+      }
 
       g_Battle.rgPlayer[sTarget].iColorShift = 0;
 

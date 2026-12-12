@@ -637,8 +637,8 @@ UTIL_GetFullPathName(
 			//
 			// try to find the matching file in the directory.
 			//
-			struct dirent **list;
-			int n = scandir(_base, &list, 0, alphasort);
+			struct dirent **list = NULL;
+			int n = scandir(_base, &list, 0, alphasort);   // 目录不存在时返回 -1、list 不赋值：原来照样 free(list) 会崩
 			while (n-- > 0)
 			{
 				if (!result && SDL_strcasecmp(list[n]->d_name, start) == 0)
@@ -651,7 +651,7 @@ UTIL_GetFullPathName(
 				}
 				free(list[n]);
 			}
-			free(list);
+			if (list) free(list);
 		}
 	}
 #endif

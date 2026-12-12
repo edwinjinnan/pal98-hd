@@ -290,7 +290,7 @@ PAL_SceneDrawSprites(
       x = (SHORT)lpEvtObj->x - PAL_X(gpGlobals->viewport);
       x -= PAL_RLEGetWidth(lpFrame) / 2;
 
-      if (x >= 320 || x < -(int)PAL_RLEGetWidth(lpFrame))
+      if (x >= g_iCanvasW - g_iSafeX || x < -g_iSafeX - (int)PAL_RLEGetWidth(lpFrame))
       {
          //
          // outside the screen; skip it
@@ -302,7 +302,7 @@ PAL_SceneDrawSprites(
       y += lpEvtObj->sLayer * 8 + 9;
 
       vy = y - PAL_RLEGetHeight(lpFrame) - lpEvtObj->sLayer * 8 + 2;
-      if (vy >= 200 || vy < -(int)PAL_RLEGetHeight(lpFrame))
+      if (vy >= g_iCanvasH - g_iSafeY || vy < -g_iSafeY - (int)PAL_RLEGetHeight(lpFrame))
       {
          //
          // outside the screen; skip it
@@ -384,7 +384,8 @@ PAL_ApplyWave(
    int                  i, a, b;
    static int           index = 0;
    LPBYTE               p;
-   BYTE                 buf[320];
+   BYTE                 buf[1024];   // 一行（画布宽，VIDEO_ChooseCanvas 限制在 1024 以内）
+   const int            w = lpSurface->w;
 
    gpGlobals->wScreenWave += gpGlobals->sWaveProgression;
 
@@ -410,10 +411,10 @@ PAL_ApplyWave(
       a += b;
 
       //
-      // WARNING: assuming the screen width is 320
+      // 后 16 行向反方向平移：按行宽取模的平移，宽度就是表面宽度（满屏画布不一定是 320）
       //
       wave[i] = a * gpGlobals->wScreenWave / 256;
-      wave[i + 16] = 320 - wave[i];
+      wave[i + 16] = w - wave[i];
    }
 
    if (VIDEO_GPU_ApplyWave(lpSurface, wave, index))
@@ -424,7 +425,7 @@ PAL_ApplyWave(
 
    //
    // Apply the effect.
-   // WARNING: only works with 320x200 8-bit surface.
+   // WARNING: only works with 8-bit surface at most 1024 wide.
    //
    a = index;
    p = (LPBYTE)(lpSurface->pixels);
@@ -432,20 +433,18 @@ PAL_ApplyWave(
    //
    // Loop through all lines in the screen buffer.
    //
-   for (i = 0; i < 200; i++)
+   for (i = 0; i < lpSurface->h; i++)
    {
       b = wave[a];
 
-      if (b > 0)
+      if (b > 0 && b < w && w <= (int)sizeof(buf))
       {
          //
          // Do a shift on the current line with the calculated offset.
          //
          memcpy(buf, p, b);
-         //memmove(p, p + b, 320 - b);
-         memmove(p, &p[b], 320 - b);
-         //memcpy(p + 320 - b, buf, b);
-         memcpy(&p[320 - b], buf, b);
+         memmove(p, &p[b], w - b);
+         memcpy(&p[w - b], buf, b);
       }
 
       a = (a + 1) % 32;
@@ -475,16 +474,30 @@ PAL_MakeScene(
 
 --*/
 {
-   static SDL_Rect         rect = {0, 0, 320, 200};
+   SDL_Rect                rect;
+   PAL_ModernInkBoxClear();   // 场景重画：之前的国风框都没了
+   PAL_TouchTargetsClear();   // 触屏点选目标：重画场景时之前的菜单都关了
 
    //
    // Step 1: Draw the complete map, for both of the layers.
    //
-   rect.x = PAL_X(gpGlobals->viewport);
-   rect.y = PAL_Y(gpGlobals->viewport);
+   // 满屏画布：地图铺满整个画布，取图矩形从视口往左上让出安全区的偏移；按画布坐标画（原点 0）。
+   // 人物、事件对象照旧按视口算安全区坐标，经绘制入口加原点后落在同一张图上。
+   //
+   rect.x = PAL_X(gpGlobals->viewport) - g_iSafeX;
+   rect.y = PAL_Y(gpGlobals->viewport) - g_iSafeY;
+   rect.w = g_iCanvasW;
+   rect.h = g_iCanvasH;
 
+   if (PAL_GetCurrentMap() != NULL)
+   {
+      VIDEO_GPU_SetMapContext(PAL_GetCurrentMap()->iMapNum, PAL_GetCurrentMap()->pTileSprite,
+         PAL_GetCurrentMap()->iTileSpriteSize, gpScreen, rect.x, rect.y);
+   }
+   PAL_PushOrigin(0, 0);
    PAL_MapBlitToSurface(PAL_GetCurrentMap(), gpScreen, &rect, 0);
    PAL_MapBlitToSurface(PAL_GetCurrentMap(), gpScreen, &rect, 1);
+   PAL_PopOrigin();
 
    //
    // Step 2: Apply screen waving effects.
@@ -495,6 +508,7 @@ PAL_MakeScene(
    // Step 3: Draw all the sprites.
    //
    PAL_SceneDrawSprites();
+   VIDEO_GPU_SetMapContext(-1, NULL, 0, NULL, 0, 0);   // 地块画完，别让之后的绘制误认成地块
 
 #if PAL_DEBUG_SHOW_SEARCH_TRIGGER_RANGE
    //

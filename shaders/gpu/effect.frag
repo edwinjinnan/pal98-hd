@@ -63,7 +63,8 @@ void main()
     {
         int row = (u_waveIndex + pos.y) % 32;
         int offset = u_wave[row / 4][row % 4];
-        result = fetch(u_first, ivec2((pos.x + offset) % 320, pos.y));
+        // 行宽取表面宽度（满屏画布不一定是 320），scene.c 的 wave[i + 16] = 宽 - wave[i] 与之配套
+        result = fetch(u_first, ivec2((pos.x + offset) % textureSize(u_first, 0).x, pos.y));
     }
     else if (u_mode == MODE_CROSS_FADE || u_mode == MODE_SWITCH)
     {

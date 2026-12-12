@@ -69,6 +69,13 @@
 #define SYSMENU_LABEL_SOUND                14
 #define SYSMENU_LABEL_QUIT                 15
 #define SYSMENU_LABEL_BATTLEMODE           606
+#define SYSMENU_LABEL_HDVIEW               0x7F00   // 引擎自加的词条「高清画面」，见 PAL_GetWord
+#define SYSMENU_LABEL_CRT                  0x7F01   // 引擎自加的词条「复古滤镜」
+#define SYSMENU_LABEL_DISPLAY              0x7F02   // 「画面设置」：系统菜单里装下面三项的子菜单
+#define SYSMENU_LABEL_FX                   0x7F03   // 「特效强度」
+#define FXMENU_LABEL_OFF                   0x7F04   // 「关」
+#define FXMENU_LABEL_NORMAL                0x7F05   // 「标准」
+#define FXMENU_LABEL_STRONG                0x7F06   // 「强」
 #define SYSMENU_LABEL_LAUNCHSETTING        612
 
 #define BATTLESPEEDMENU_LABEL_1            (SYSMENU_LABEL_BATTLEMODE + 1)
@@ -160,7 +167,8 @@ typedef enum tagNUMCOLOR
 {
    kNumColorYellow,
    kNumColorBlue,
-   kNumColorCyan
+   kNumColorCyan,
+   kNumColorInk      // 国风纸面上的墨色数字（高清层专用占位精灵，PAL_ModernDigitRLE）
 } NUMCOLOR;
 
 typedef enum tagNUMALIGN
