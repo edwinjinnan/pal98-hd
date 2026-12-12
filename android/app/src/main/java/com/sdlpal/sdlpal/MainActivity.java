@@ -323,8 +323,9 @@ public class MainActivity extends AppCompatActivity {
         super.onStart();
         cachePath = mAppContext.getCacheDir().getPath();
         setAppPaths();
-        // 高清重制：资源包里的地图 AVIF、过场 mp4 首次启动转成 JPEG，转好才进游戏
-        if (InstallActivity.needsInstall(resourceRoot(mAppContext))) {
+        // 高清重制：没有资源就先导入资源包（.pal98pak）；资源包里的地图 AVIF、过场 mp4 首次启动转成 JPEG，转好才进游戏
+        String root = resourceRoot(mAppContext);
+        if (InstallActivity.needsImport(root) || InstallActivity.needsInstall(root)) {
             Intent intent = new Intent(this, InstallActivity.class);
             intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
             startActivity(intent);

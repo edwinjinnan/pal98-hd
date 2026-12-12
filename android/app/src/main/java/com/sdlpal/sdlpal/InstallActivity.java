@@ -6,6 +6,11 @@ package com.sdlpal.sdlpal;
 //   **/frames.mp4   → 同目录 0000.jpg …（MediaMetadataRetriever 逐段取帧；少了用最后一帧补齐）
 //   其余（WebP 精灵 / 法线、界面、字形……）原样，引擎直接读
 // 完成写 hd2d_pack/.installed（内容 = manifest 版本号）。中断后重进只补缺的（每个输出先写 .tmp 再改名）。
+//
+// 导入：资源和 App 分开分发（2026-12-12 用户定），安卓、iOS 共用一个资源包 仙剑98高清资源包.pal98pak
+// （tools/make_pack.py：不压缩 zip，根目录 pal98pak.json + game/ + hd2d_pack/）。资源根目录里没有游戏文件时，
+// 让用户用系统文件选择器选这个包，边读边解到资源根目录；私有外部目录里直接放着 *.pal98pak（adb push 测试）就不问直接导入，导完删掉。
+// 导入中写 <资源根>/.importing，导完删；中断了下次重新导入。
 
 import android.app.Activity;
 import android.content.Context;
@@ -27,12 +32,22 @@ import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import android.net.Uri;
+import android.view.ViewGroup;
+import android.widget.Button;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.BufferedInputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
@@ -67,6 +82,10 @@ public class InstallActivity extends Activity {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    static boolean needsImport(String root) {
+        return new File(root, ".importing").exists() || !new File(root, "game/Sss.mkf").exists();
     }
 
     static boolean needsInstall(String root) {
@@ -110,7 +129,143 @@ public class InstallActivity extends Activity {
             c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         }
         final String root = MainActivity.resourceRoot(this);
-        new Thread(() -> install(root), "pal98hd-install").start();
+        if (!needsImport(root)) {
+            new Thread(() -> install(root), "pal98hd-install").start();
+            return;
+        }
+        // 私有外部目录里放着的资源包（adb push 测试）：直接导入
+        File[] local = getExternalFilesDir(null).listFiles((d, n) -> n.endsWith(".pal98pak"));
+        if (local != null && local.length > 0) {
+            final File f = local[0];
+            startImport(root, null, f);
+            return;
+        }
+        bar.setVisibility(View.INVISIBLE);
+        label.setText("请导入「仙剑98高清资源包.pal98pak」");
+        Button pick = new Button(this);
+        pick.setText("选择资源包");
+        pick.setTextSize(18);
+        pick.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, 1);
+        });
+        ((FrameLayout) bar.getParent()).addView(pick,
+                new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        pickButton = pick;
+    }
+
+    private Button pickButton;
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 1 && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            startImport(MainActivity.resourceRoot(this), data.getData(), null);
+        }
+    }
+
+    private void startImport(final String root, final Uri uri, final File file) {
+        if (pickButton != null) pickButton.setVisibility(View.GONE);
+        bar.setVisibility(View.VISIBLE);
+        bar.setProgress(0);
+        label.setText("正在导入资源包…");
+        new Thread(() -> {
+            String err = importPack(root, uri, file);
+            if (err == null) {
+                if (file != null) file.delete();
+                install(root);
+            } else {
+                Log.e(TAG, "import: " + err);
+                ui.post(() -> {
+                    label.setText("导入失败：" + err);
+                    bar.setVisibility(View.INVISIBLE);
+                    if (pickButton != null) pickButton.setVisibility(View.VISIBLE);
+                });
+            }
+        }, "pal98hd-import").start();
+    }
+
+    // 边读边解。返回 null = 成功，否则是给用户看的原因
+    private String importPack(String root, Uri uri, File file) {
+        long t0 = System.currentTimeMillis();
+        File base = new File(root);
+        base.mkdirs();
+        File marker = new File(base, ".importing");
+        try {
+            new FileOutputStream(marker).close();
+            final long total;
+            InputStream raw;
+            if (file != null) {
+                total = file.length();
+                raw = new FileInputStream(file);
+            } else {
+                long len = -1;
+                try (android.database.Cursor c = getContentResolver().query(uri,
+                        new String[]{android.provider.OpenableColumns.SIZE}, null, null, null)) {
+                    if (c != null && c.moveToFirst() && !c.isNull(0)) len = c.getLong(0);
+                }
+                total = len;
+                raw = getContentResolver().openInputStream(uri);
+            }
+            if (raw == null) return "打不开这个文件";
+            final long[] read = {0};
+            final long[] lastReport = {0};
+            InputStream counted = new FilterInputStream(new BufferedInputStream(raw, 1 << 20)) {
+                private void add(long n) {
+                    if (n <= 0) return;
+                    read[0] += n;
+                    long now = System.currentTimeMillis();
+                    if (total > 0 && now - lastReport[0] > 100) {
+                        lastReport[0] = now;
+                        final int p = (int) (read[0] * 1000 / total);
+                        ui.post(() -> {
+                            bar.setProgress(p);
+                            label.setText(String.format(Locale.ROOT, "正在导入资源包… %d%%", p / 10));
+                        });
+                    }
+                }
+                @Override public int read() throws IOException { int b = super.read(); if (b >= 0) add(1); return b; }
+                @Override public int read(byte[] b, int off, int len) throws IOException { int n = super.read(b, off, len); add(n); return n; }
+                @Override public long skip(long n) throws IOException { long k = super.skip(n); add(k); return k; }
+            };
+            int files = 0;
+            boolean sawHeader = false;
+            byte[] buf = new byte[1 << 16];
+            String basePath = base.getCanonicalPath() + File.separator;
+            try (ZipInputStream z = new ZipInputStream(counted)) {
+                ZipEntry e;
+                while ((e = z.getNextEntry()) != null) {
+                    String name = e.getName();
+                    if (name.equals("pal98pak.json")) {
+                        sawHeader = true;
+                        continue;
+                    }
+                    if (!name.startsWith("game/") && !name.startsWith("hd2d_pack/")) continue;
+                    File out = new File(base, name);
+                    if (!out.getCanonicalPath().startsWith(basePath)) continue;   // 防 ../ 路径
+                    if (e.isDirectory()) {
+                        out.mkdirs();
+                        continue;
+                    }
+                    out.getParentFile().mkdirs();
+                    try (FileOutputStream o = new FileOutputStream(out)) {
+                        int n;
+                        while ((n = z.read(buf)) > 0) o.write(buf, 0, n);
+                    }
+                    files++;
+                }
+            }
+            if (!sawHeader || files == 0) return "这不是仙剑98高清资源包";
+            new File(base, "hd2d_pack/.installed").delete();   // 新导入的包要重新转换
+            marker.delete();
+            Log.w(TAG, "import done: " + files + " files in " + (System.currentTimeMillis() - t0) + " ms");
+            return null;
+        } catch (Exception e) {
+            Log.e(TAG, "import", e);
+            return e.getMessage() != null && e.getMessage().contains("ENOSPC") ? "手机空间不够（需要约 4GB）" : "读取出错（" + e + "）";
+        }
     }
 
     private void install(String root) {
