@@ -218,7 +218,7 @@ VIDEO_ChooseCanvas(
       if (pszAspect == NULL && UTIL_SceneSize(&scw, &sch)) { sw = scw; sh = sch; }
    }
 #endif
-#if defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_ANDROID)
+#if defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_OPENHARMONY)
    //
    // 手机 / 平板只横屏玩：启动时系统可能还报竖屏尺寸（iPhone 390x844），按横屏算画布
    //

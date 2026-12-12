@@ -2781,7 +2781,11 @@ VIDEO_GPU_Display(
       SDL_BlitGPUTexture(pCommands, &blit);
    }
 
+#if defined(PAL_OHOS_MOUSE) && PAL_OHOS_MOUSE
+   if (gGPU.pOverlayTexture != NULL && UTIL_OHOSTouchUI())   // 鸿蒙 PC：没摸过触摸屏就不画触屏菜单钮
+#else
    if (gGPU.pOverlayTexture != NULL)
+#endif
    {
       SDL_PushGPUFragmentUniformData(pCommands, 0, &gGPU.flOverlayAlpha, sizeof(gGPU.flOverlayAlpha));
       VIDEO_GPU_DrawFullscreen(pCommands, pSwapchain, &viewport, FALSE, gGPU.pOverlayPipeline,

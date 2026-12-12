@@ -1,0 +1,6 @@
+{
+  "name": "libpalinstall.so",
+  "types": "./Index.d.ts",
+  "version": "1.0.0",
+  "description": "Import and first-launch conversion of the .pal98pak resource pack."
+}

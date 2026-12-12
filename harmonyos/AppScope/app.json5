@@ -1,0 +1,13 @@
+{
+  "app": {
+    // Neutral identity, same as the iOS / Android ports. A build that installs under
+    // another identity writes its bundle name into a staged copy (tools/build_hap.sh),
+    // so this file never changes for that.
+    "bundleName": "com.jhz.pal98hd",
+    "vendor": "pal98hd",
+    "versionCode": 1000,
+    "versionName": "1.0.0",
+    "icon": "$media:layered_image",
+    "label": "$string:app_name"
+  }
+}

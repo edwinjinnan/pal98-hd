@@ -1,0 +1,16 @@
+/node_modules
+/oh_modules
+/local.properties
+/.idea
+**/build
+/.hvigor
+.cxx
+/.clangd
+/.clang-format
+/.clang-tidy
+**/.test
+/.appanalyzer/build
+# The root .gitignore drops every "resources" folder (Windows/Android leftovers); the
+# HarmonyOS app needs its own.
+!/AppScope/resources/
+!/entry/src/main/resources/

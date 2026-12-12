@@ -1,0 +1,12 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "仙剑奇侠传98 柔情版 · 高清重制",
+  "main": "",
+  "author": "",
+  "license": "GPL-3.0",
+  "dependencies": {
+    "libSDL3.so": "file:./src/main/cpp/types/libSDL3",
+    "libpalinstall.so": "file:./src/main/cpp/types/libpalinstall"
+  }
+}

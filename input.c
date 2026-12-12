@@ -1081,6 +1081,9 @@ PAL_ModernTouch(
    switch (e->type)
    {
    case SDL_EVENT_FINGER_DOWN:
+#if defined(PAL_OHOS_MOUSE) && PAL_OHOS_MOUSE
+      UTIL_OHOSNoteTouch();      // 鸿蒙 PC：摸到触摸屏就显示菜单钮
+#endif
       if (g_MT.id == 0)
       {
          g_MT.id = e->tfinger.fingerID;
@@ -1314,6 +1317,116 @@ PAL_AppEventWatch(
 }
 #endif
 
+#if defined(PAL_OHOS_MOUSE) && PAL_OHOS_MOUSE && SDL_VERSION_ATLEAST(3,0,0)
+//
+// 鸿蒙 PC（2in1）的鼠标（2026-12-13）。原版九宫格鼠标在高清满屏画布上对不上，所以单独处理：
+//   - 左键轻点（没怎么动、不到 0.25 秒）：和触屏轻点一样——点到现代列表 / 战斗指令就直接选中确认（PAL_TouchHitTest），
+//     否则 = 确认 / 调查 / 下一句。
+//   - 按住左键：朝光标方向走（以窗口中心 = 主角大致位置为原点，按等距斜角分四象限，同触屏拖动），松开停。
+//   - 右键：菜单 / 返回。滚轮：上 / 下（菜单换项）。
+// 触屏合成出来的鼠标事件（which == SDL_TOUCH_MOUSEID）不处理，由 PAL_ModernTouch 管。
+//
+#define OM_HOLD_MS   250
+#define OM_DEAD      0.06f      // 光标离窗口中心不到这么远（按窗口高度）就不走
+
+static struct
+{
+   BOOL     fDown, fWalk;
+   float    x0, y0;
+   Uint64   t0;
+} g_OM;
+
+static VOID
+PAL_OHOSMouseDir(
+   float nx,
+   float ny
+)
+{
+   float a = PAL_MTAspect();
+   float dx = (nx - 0.5f) * a, dy = ny - 0.5f;
+   if (dx * dx + dy * dy < OM_DEAD * OM_DEAD) return;
+   g_InputState.dir = (dx >= 0) ? ((dy < 0) ? kDirNorth : kDirEast) : ((dy < 0) ? kDirWest : kDirSouth);
+}
+
+static VOID
+PAL_OHOSMouseEventFilter(
+   const SDL_Event *e
+)
+{
+   int w = 1, h = 1;
+   float nx, ny;
+   if (gpWindow) SDL_GetWindowSize(gpWindow, &w, &h);
+   if (w <= 0 || h <= 0) return;
+   switch (e->type)
+   {
+   case SDL_EVENT_MOUSE_BUTTON_DOWN:
+      if (e->button.which == SDL_TOUCH_MOUSEID) return;
+      nx = e->button.x / w; ny = e->button.y / h;
+      if (e->button.button == SDL_BUTTON_LEFT)
+      {
+         g_OM.fDown = TRUE;
+         g_OM.fWalk = FALSE;
+         g_OM.x0 = nx; g_OM.y0 = ny;
+         g_OM.t0 = SDL_GetTicks();
+      }
+      else if (e->button.button == SDL_BUTTON_RIGHT)
+      {
+         g_InputState.dwKeyPress |= kKeyMenu;
+      }
+      break;
+
+   case SDL_EVENT_MOUSE_MOTION:
+      if (e->motion.which == SDL_TOUCH_MOUSEID || !g_OM.fDown) return;
+      nx = e->motion.x / w; ny = e->motion.y / h;
+      if (!g_OM.fWalk)
+      {
+         float dx = (nx - g_OM.x0) * PAL_MTAspect(), dy = ny - g_OM.y0;
+         if (dx * dx + dy * dy > MT_DEAD * MT_DEAD) g_OM.fWalk = TRUE;
+      }
+      if (g_OM.fWalk) PAL_OHOSMouseDir(nx, ny);
+      break;
+
+   case SDL_EVENT_MOUSE_BUTTON_UP:
+      if (e->button.which == SDL_TOUCH_MOUSEID || e->button.button != SDL_BUTTON_LEFT || !g_OM.fDown) return;
+      nx = e->button.x / w; ny = e->button.y / h;
+      if (!g_OM.fWalk && SDL_GetTicks() - g_OM.t0 < OM_HOLD_MS)
+      {
+         if (UTIL_OHOSTouchUI() && nx > MT_MENU_X && ny < MT_MENU_Y)
+            g_InputState.dwKeyPress |= kKeyMenu;
+         else if (!PAL_TouchHitTest(nx, ny))
+            g_InputState.dwKeyPress |= kKeySearch;
+      }
+      if (g_OM.fWalk || SDL_GetTicks() - g_OM.t0 >= OM_HOLD_MS) g_InputState.dir = kDirUnknown;
+      g_OM.fDown = g_OM.fWalk = FALSE;
+      break;
+
+   case SDL_EVENT_MOUSE_WHEEL:
+      if (e->wheel.which == SDL_TOUCH_MOUSEID) return;
+      if (e->wheel.y > 0) g_InputState.dwKeyPress |= kKeyUp;
+      else if (e->wheel.y < 0) g_InputState.dwKeyPress |= kKeyDown;
+      break;
+   }
+}
+
+VOID
+PAL_OHOSMouseTick(
+   VOID
+)
+{
+   //
+   // 按住不动超过 0.25 秒也算「走」：朝光标走（光标位置每帧取一次）
+   //
+   if (g_OM.fDown && !g_OM.fWalk && SDL_GetTicks() - g_OM.t0 >= OM_HOLD_MS)
+   {
+      float mx, my;
+      int w = 1, h = 1;
+      SDL_GetMouseState(&mx, &my);
+      if (gpWindow) SDL_GetWindowSize(gpWindow, &w, &h);
+      if (w > 0 && h > 0) PAL_OHOSMouseDir(mx / w, my / h);
+   }
+}
+#endif
+
 static int SDLCALL
 PAL_EventFilter(
    const SDL_Event       *lpEvent
@@ -1379,6 +1492,9 @@ PAL_EventFilter(
 
    PAL_KeyboardEventFilter(lpEvent);
    PAL_MouseEventFilter(lpEvent);
+#if defined(PAL_OHOS_MOUSE) && PAL_OHOS_MOUSE && SDL_VERSION_ATLEAST(3,0,0)
+   PAL_OHOSMouseEventFilter(lpEvent);
+#endif
    PAL_JoystickEventFilter(lpEvent);
    PAL_TouchEventFilter(lpEvent);
 
@@ -1557,6 +1673,9 @@ PAL_ProcessEvent(
 #endif
 #if PAL_HAS_TOUCH
    PAL_TouchRepeatCheck();
+#endif
+#if defined(PAL_OHOS_MOUSE) && PAL_OHOS_MOUSE && SDL_VERSION_ATLEAST(3,0,0)
+   PAL_OHOSMouseTick();
 #endif
 
    PAL_AutoTick();

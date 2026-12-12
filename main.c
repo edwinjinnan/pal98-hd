@@ -183,7 +183,10 @@ PAL_Shutdown(
 #else
    SDL_Quit();
    UTIL_Platform_Quit();
-#if !__WINRT__ && !__IOS__
+#if defined(__OHOS__)
+   // HarmonyOS apps may not call exit(): appspawn turns it into SIGABRT (a crash report).
+   _exit(0);
+#elif !__WINRT__ && !__IOS__
    exit(0);
 #endif
    return;
