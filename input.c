@@ -1040,7 +1040,9 @@ PAL_TouchRepeatCheck(
 //     松手停；同一次拖动每走过一段距离再按屏幕轴向发一次上 / 下 / 左 / 右键（菜单里滑动换选项）。
 //     行走只看 dir、菜单只看按键，所以两样同时给，不用分场合。
 //   - 轻点（没怎么动、不到 0.4 秒）：确认 / 调查 / 对话下一句（kKeySearch）。
-//   - 两指轻点，或点右上角菜单钮：菜单 / 返回（kKeyMenu）。
+//   - 点右上角菜单钮：菜单 / 返回（kKeyMenu）。
+//     2026-12-12 去掉「两指轻点 = 菜单」：手掌 / 另一只手轻擦屏幕再正常点一下就会弹菜单（用户真机反馈误触）。
+//     第二根手指仍会让这次点按不算轻点、也不算拖动，避免误触发确认。
 //   - 现代列表（道具、仙术）和战斗指令：点到哪一项就直接选中并确认（见 PAL_TouchHitTest）。
 // 坐标是窗口归一化 0..1；画面铺满窗口，按窗口高度量距离。
 //
@@ -1137,11 +1139,11 @@ PAL_ModernTouch(
       if (e->tfinger.fingerID != g_MT.id) break;
       if (e->type == SDL_EVENT_FINGER_UP)
       {
-         if (g_MT.fTwo || (g_MT.fMenuBtn && e->tfinger.x > MT_MENU_X - 0.04f && e->tfinger.y < MT_MENU_Y + 0.04f))
+         if (g_MT.fMenuBtn && !g_MT.fTwo && e->tfinger.x > MT_MENU_X - 0.04f && e->tfinger.y < MT_MENU_Y + 0.04f)
          {
             g_InputState.dwKeyPress |= kKeyMenu;
          }
-         else if (!g_MT.fDrag && SDL_GetTicks() - g_MT.t0 < MT_TAP_MS)
+         else if (!g_MT.fTwo && !g_MT.fDrag && SDL_GetTicks() - g_MT.t0 < MT_TAP_MS)
          {
             if (!PAL_TouchHitTest(e->tfinger.x, e->tfinger.y))
             {
