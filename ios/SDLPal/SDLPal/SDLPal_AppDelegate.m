@@ -145,7 +145,14 @@ int sdlpal_main(int argc, char **argv)
         for (NSString *name in old) {
             if ([name hasSuffix:@".default"] || [name isEqualToString:@"sdlpal.cfg"]) continue;
             NSString *p = [docPath stringByAppendingPathComponent:name];
-            if ([fileMgr fileExistsAtPath:p]) [fileMgr removeItemAtPath:p error:nil];
+            if ([fileMgr fileExistsAtPath:p]) {
+                // 先改名挪开（瞬间），后台再删：旧 hd2d 有 9 万多个文件，同步删会卡住启动
+                NSString *t = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"old_%@_%u", name, arc4random()]];
+                if ([fileMgr moveItemAtPath:p toPath:t error:nil])
+                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{ [[NSFileManager new] removeItemAtPath:t error:nil]; });
+                else
+                    [fileMgr removeItemAtPath:p error:nil];
+            }
         }
     }
 

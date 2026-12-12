@@ -130,26 +130,33 @@ static int PALConvertVideo(NSString *src, NSString *dir, int expect, void (^tick
         NSString *ver = man[@"version"];
         NSString *ing = [outDir stringByAppendingPathComponent:@".installing"];
         NSString *was = [NSString stringWithContentsOfFile:ing encoding:NSUTF8StringEncoding error:nil];
-        if (![was isEqualToString:ver]) [fm removeItemAtPath:outDir error:nil];   // 版本变了：整目录重来
+        if (![was isEqualToString:ver] && [fm fileExistsAtPath:outDir]) {
+            // 版本变了：整目录重来。先瞬间改名挪开，再在后台慢慢删（2026-12-12 用户：0% 卡很久——原来是同步删 8 万多个旧文件）
+            NSString *trash = [outDir stringByAppendingFormat:@".old%u", arc4random()];
+            if (rename(outDir.fileSystemRepresentation, trash.fileSystemRepresentation) == 0) {
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{
+                    [[NSFileManager new] removeItemAtPath:trash error:nil];
+                });
+            } else {
+                [fm removeItemAtPath:outDir error:nil];
+            }
+        }
+        // 上次删到一半被划掉的旧目录（hd2d.oldNNN），后台接着删
+        NSString *parent = [outDir stringByDeletingLastPathComponent];
+        for (NSString *n in [fm contentsOfDirectoryAtPath:parent error:nil]) {
+            NSString *t = [parent stringByAppendingPathComponent:n];
+            if ([n hasPrefix:@"hd2d.old"])
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{ [[NSFileManager new] removeItemAtPath:t error:nil]; });
+        }
         [fm createDirectoryAtPath:outDir withIntermediateDirectories:YES attributes:nil error:nil];
         NSURL *u = [NSURL fileURLWithPath:outDir];
         [u setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
         [ver writeToFile:ing atomically:YES encoding:NSUTF8StringEncoding error:nil];
 
-        // 1. 列任务
-        NSMutableArray<NSString *> *images = [NSMutableArray array], *videos = [NSMutableArray array], *plain = [NSMutableArray array];
-        NSDirectoryEnumerator *en = [fm enumeratorAtPath:pack];
-        NSString *rel;
-        while ((rel = [en nextObject])) {
-            if ([en.fileAttributes[NSFileType] isEqualToString:NSFileTypeDirectory]) {
-                [fm createDirectoryAtPath:[outDir stringByAppendingPathComponent:rel] withIntermediateDirectories:YES attributes:nil error:nil];
-                continue;
-            }
-            if ([rel isEqualToString:@"manifest.json"]) continue;
-            if ([rel hasSuffix:@".avif"]) [images addObject:rel];
-            else if ([rel hasSuffix:@"frames.mp4"]) [videos addObject:rel];
-            else [plain addObject:rel];
-        }
+        // 1. 任务清单：打包时写进 manifest（不在手机上逐个列 8 万多个文件）
+        NSArray<NSString *> *images = man[@"images"] ?: @[], *videos = man[@"video_files"] ?: @[], *plain = man[@"plain"] ?: @[];
+        for (NSString *d in man[@"dirs"])
+            [fm createDirectoryAtPath:[outDir stringByAppendingPathComponent:d] withIntermediateDirectories:YES attributes:nil error:nil];
         __block long total = 0;
         for (NSString *v in videos) total += [man[@"videos"][[v stringByDeletingLastPathComponent]] intValue];
         total += images.count + plain.count / 5 + 1;
