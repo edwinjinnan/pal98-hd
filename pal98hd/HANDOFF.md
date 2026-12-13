@@ -575,3 +575,29 @@ tools/run.sh out/x SDLPAL_HD_SCALE=4 SDLPAL_HD_ART=$PWD/pack/hd SDLPAL_AUTO_SLOT
   坑：Mac 上测技能动效要用 pack/hd2d（pack/hd 没有 fx/skills.txt，动效根本不触发，复现不出）。
   验证（Mac，在 PumpShake 每次出帧前人为加 16ms 模拟手机）：风神 召唤开始→特效结束 改前 4745ms → 改后 3899ms，关特效 3897ms；
   雷神 2067 / 关特效 2053；雪妖 3444 / 3430；出帧加 30ms 风神 3910。没在真机上测。
+
+## 2026-12-12 安卓部分机型没有高清、没有「画面设置」（07f5b75）
+- 推断原因（没拿到出问题的手机和日志）：SDL GPU 默认要求 4 个 Vulkan 可选功能（clip distance、depth clamp、间接绘制首实例、各向异性），
+  SDL 文档写明部分较老安卓机缺；缺一项就建不出设备，游戏退回原版画面，高清层与「画面设置」都不出现，且之前没有任何提示。
+- 修：video_gpu.c 改 SDL_CreateGPUDeviceWithProperties 关掉这四项（我们都不用）；三处管线 enable_depth_clip=true（不开 depth clamp 的前提）。
+  video.c：装了高清包却开不起高清 → 日志 + 弹窗提示一次（存档目录 hd_unsupported.txt）。安卓 pal_config.h 定义 PAL_DEFAULT_LOGFILE，
+  main.c 默认写 save/sdlpal.log（警告以上、每次启动清空）。完全不支持 Vulkan 的手机仍然只能原版画面（SDL GPU 在安卓没有 GLES 后端）。
+- 验证：Mac 高清照常（20–63 秒截图与改前一致；10 秒那张对话打字进度每次跑都不同，改前代码自己跑也不一致）；
+  Mac 关 GPU：日志有记录、弹窗出现、第二次启动不再弹；安卓模拟器（pal98hd）Vulkan 建设备成功、6160 张高清图、片头高清、日志写出。
+- 玩家日志位置：Android/data/com.jhz.pal98hd/files/save/sdlpal.log。
+
+## 2026-12-12 安卓呼不出菜单、图标和 iOS 不一样
+- 菜单：SDL3 下触屏一律走 PAL_ModernTouch（菜单 = 右上角菜单钮，窗口右 10%、上 16%）。GPU 开不起来（不支持高清的手机）时
+  video.c 原来画老的方向键 + 四按钮图，上面的按钮早就不起作用，右上角菜单钮又没画 → 能走能对话、找不到菜单。
+  改：非 GPU 也用 VIDEO_MakeTouchMenuButton 生成的菜单钮，整窗口画（s_fTouchOverlayFull）。安卓模拟器关 GPU 实测点开菜单。
+- 图标：安卓一直是上游 2019 年的「仙」字图标。改用 iOS 的 icon-1024.png：drawable-anydpi-v26/ic_launcher.xml 自适应图标
+  （drawable-nodpi 前景 = 整图缩到 72dp 居中、背景 = 整图模糊铺满 108dp），各密度 ic_launcher.png 也换了。名字 Pal → 仙剑98高清。
+
+## 2026-12-12 安卓首次启动几小时 → 一分钟内
+- 原因：InstallActivity 装机时把 37290 块 512×512 AVIF（YUV444，手机硬件解不了，全软件）地图块逐块解码再编码成 JPEG；
+  且安卓转换界面没保持亮屏（iOS 有 idleTimerDisabled），锁屏后后台转换被系统冻住。模拟器（Mac CPU）都要 4 分 42 秒。
+- 修：InstallActivity 只拆过场视频帧、加 FLAG_KEEP_SCREEN_ON；引擎直接读 .avif（PAL_HAS_PLATFORM_IMAGE 平台，AImageDecoder），
+  video_gpu_hd.inc gHDPF：3 个后台线程按视口外扩 1 圈预解码，主线程取块时解好就拿 / 正在解就等 / 否则自己解，换地图按代数丢弃。
+  iOS 仍装机转 JPEG（iPhone 17 Pro Max 1 分 38 秒），引擎先找 .jpg，不受影响。已转好 JPEG 的安卓老用户也照常用 JPEG。
+- 验证：模拟器全新导入 5.6 秒 + 视频拆帧 23.6 秒；两张地图 40 次取块 35 次命中预解码，主线程自己解 5 次都在进图时（平均 34ms）。
+  没测：低端真机进图时的等待（按模拟器速度估 5–10 倍，约零点几到一秒多）；大户外地图长距离奔跑。
