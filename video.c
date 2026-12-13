@@ -35,6 +35,7 @@ SDL_Window               *gpWindow           = NULL;
 SDL_Renderer      *gpRenderer         = NULL;
 SDL_Texture       *gpTexture          = NULL;
 SDL_Texture       *gpTouchOverlay     = NULL;
+static BOOL        s_fTouchOverlayFull = FALSE;   // 触屏层是右上角菜单钮（铺满整个窗口画），不是老的方向键图
 SDL_Rect           gOverlayRect;
 SDL_Rect           gTextureRect;
 
@@ -706,6 +707,7 @@ VIDEO_Startup(
          SDL_SetColorKey(overlay, SDL_RLEACCEL, SDL_MapRGB(overlay->format, 255, 0, 255));
 #endif
 #if PAL_HAS_SDL_GPU
+         SDL_Surface *pBtnSw = NULL;
          if (gfUseGPU)
          {
             //
@@ -715,6 +717,18 @@ VIDEO_Startup(
             SDL_Surface *pBtn = VIDEO_MakeTouchMenuButton();
             VIDEO_GPU_SetOverlay(pBtn ? pBtn : overlay, pBtn ? 255 : TOUCHOVERLAY_ALPHAMOD);
             if (pBtn) SDL_DestroySurface(pBtn);
+         }
+         else if ((pBtnSw = VIDEO_MakeTouchMenuButton()) != NULL)
+         {
+            //
+            // 开不起 GPU（手机不支持高清）时同样只画右上角菜单钮：触屏输入一直是原生触屏（PAL_ModernTouch），
+            // 老的方向键 + 四按钮图上的按钮已经不起作用（2026-12-12 网友反馈安卓能走能对话、呼不出菜单）。
+            // 按钮图按窗口比例生成，铺满整个窗口画，位置和触屏判定区一致。
+            //
+            gpTouchOverlay = SDL_CreateTextureFromSurface(gpRenderer, pBtnSw);
+            SDL_SetTextureBlendMode(gpTouchOverlay, SDL_BLENDMODE_BLEND);
+            SDL_DestroySurface(pBtnSw);
+            s_fTouchOverlayFull = TRUE;
          }
          else
 #endif
@@ -935,7 +949,7 @@ VIDEO_RenderCopy(
 	{
 #if SDL_VERSION_ATLEAST(3,0,0)
         SDL_FRect fOverlayRect = { gOverlayRect.x, gOverlayRect.y, gOverlayRect.w, gOverlayRect.h };
-        SDL_RenderTexture(gpRenderer, gpTouchOverlay, NULL, &fOverlayRect);
+        SDL_RenderTexture(gpRenderer, gpTouchOverlay, NULL, s_fTouchOverlayFull ? NULL : &fOverlayRect);
 #else
 		SDL_RenderCopy(gpRenderer, gpTouchOverlay, NULL, &gOverlayRect);
 #endif
