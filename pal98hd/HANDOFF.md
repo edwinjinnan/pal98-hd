@@ -601,3 +601,11 @@ tools/run.sh out/x SDLPAL_HD_SCALE=4 SDLPAL_HD_ART=$PWD/pack/hd SDLPAL_AUTO_SLOT
   iOS 仍装机转 JPEG（iPhone 17 Pro Max 1 分 38 秒），引擎先找 .jpg，不受影响。已转好 JPEG 的安卓老用户也照常用 JPEG。
 - 验证：模拟器全新导入 5.6 秒 + 视频拆帧 23.6 秒；两张地图 40 次取块 35 次命中预解码，主线程自己解 5 次都在进图时（平均 34ms）。
   没测：低端真机进图时的等待（按模拟器速度估 5–10 倍，约零点几到一秒多）；大户外地图长距离奔跑。
+
+## 2026-12-13 安卓地图不是高清（只有人物、界面高清）→ 自带 AVIF 解码器（d84f848）
+- 原因：地图整景图块是 AV1 High profile（YUV444）AVIF。安卓官方：AVIF 解码 Android 14 起才强制，且只保证 baseline（4:2:0）；
+  很多手机系统 AImageDecoder 解不了 → 块读失败、退回原版地块。人物 / 界面是 WebP，系统都能解。以前装机转 JPEG 时这类手机转换失败、整个高清关掉。
+- 修：android/app/src/main/cpp/avif/ 预编译 dav1d 1.5.3（只 8 位、带 NEON）+ libavif 1.4.2 静态库（build.sh 可重建，许可证随附），
+  Android.mk 链接；android_jni.cpp UTIL_LoadAVIF：.avif 先用自带解码（单线程，可被预解码线程并发调用），失败再试系统，失败写日志前 5 次。
+- 验证：模拟器只有 AVIF 地图块，新游戏走到客栈：57 块全部解成功、0 失败，平均 3.4ms（系统解码约 34ms）、最多 7.8ms，地图高清。
+  没测：没有系统 AVIF 的真机（Android 12/13）——自带解码先走，不依赖系统，按理一致。libmain.so +0.65MB。
