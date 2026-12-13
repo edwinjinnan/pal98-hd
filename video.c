@@ -570,6 +570,27 @@ VIDEO_Startup(
    {
       VIDEO_ResetCanvas();
    }
+
+   //
+   // 装了高清包却开不起高清（手机图形接口不支持）：提示一次，别让玩家以为包没装好（2026-12-12 网友反馈安卓没有高清、没有画面设置）
+   //
+   if (VIDEO_HD_ArtPresent() && !(gfUseGPU && VIDEO_HD_Available()))
+   {
+      FILE *fp = gConfig.pszSavePath ? UTIL_OpenFileAtPathForMode(gConfig.pszSavePath, "hd_unsupported.txt", "r") : NULL;
+      UTIL_LogOutput(LOGLEVEL_WARNING, "[HD] art pack installed but HD layer is off (GPU %s)\n", gfUseGPU ? "on" : "unavailable");
+      if (fp != NULL)
+      {
+         fclose(fp);
+      }
+      else if (SDL_getenv("SDLPAL_AUTO_SLOT") == NULL)
+      {
+         fp = UTIL_OpenFileForMode("hd_unsupported.txt", "w");
+         if (fp) { fputs("shown\n", fp); fclose(fp); }
+         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "仙剑98高清",
+            "你的手机不支持高清画面需要的图形功能（Vulkan），已自动改用原版画面，游戏可以正常玩，存档不受影响。\n\n"
+            "这条提示只出现一次。", gpWindow);
+      }
+   }
 #endif
 
    if (!gfUseGPU)

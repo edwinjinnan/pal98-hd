@@ -260,6 +260,7 @@ VOID VIDEO_HD_Impact(float fStrength, INT iHitStopMS);
 BOOL VIDEO_HD_ShakeActive(VOID);
 BOOL VIDEO_HD_CapturePending(VOID);
 BOOL VIDEO_HD_AutoPack(VOID);
+BOOL VIDEO_HD_ArtPresent(VOID);
 VOID VIDEO_HDUI_FromWindow(float nx, float ny, int *px, int *py);
 VOID VIDEO_HDUI_ToCanvas(int x, int y, int *px, int *py);
 VOID VIDEO_HD_SetAmbient(BOOL fOn);
@@ -328,6 +329,7 @@ PAL_C_LINKAGE_END
 #define VIDEO_HD_ShakeActive()                FALSE
 #define VIDEO_HD_CapturePending()             FALSE
 #define VIDEO_HD_AutoPack()                   FALSE
+#define VIDEO_HD_ArtPresent()                 FALSE
 #define VIDEO_HDUI_FromWindow(a, b, c, d)     (*(c) = *(d) = -1)
 #define VIDEO_HDUI_ToCanvas(a, b, c, d)       (*(c) = *(d) = -1)
 #define VIDEO_HD_SetAmbient(on)               ((void)0)

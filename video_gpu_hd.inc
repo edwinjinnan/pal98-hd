@@ -387,6 +387,18 @@ VIDEO_HD_AutoPack(
    return gHD.fAutoPack;
 }
 
+BOOL
+VIDEO_HD_ArtPresent(
+   VOID
+)
+/*++
+  装了高清美术包（不管高清层开没开起来）：开不起来时据此提示玩家。
+--*/
+{
+   char sz[PAL_MAX_PATH];
+   return SDL_getenv("SDLPAL_HD_ART") != NULL || VIDEO_HD_FindDefaultArt(sz, sizeof(sz));
+}
+
 static SDL_Surface *
 VIDEO_GPU_HDLoadPictureEx(
    Uint64      key,
@@ -3086,6 +3098,7 @@ VIDEO_GPU_HDCreateSpritePipeline(
       target.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 
       SDL_zero(info);
+      info.rasterizer_state.enable_depth_clip = true;   // 同 video_gpu.c：设备不要求 depth clamp
       info.vertex_shader = pVertexShader;
       info.fragment_shader = pFragmentShader;
       info.vertex_input_state.vertex_buffer_descriptions = &buffer;
