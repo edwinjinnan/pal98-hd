@@ -531,7 +531,7 @@ PAL_BattleDelay(
       //
       // Set the time of the next frame.
       //
-      dwTime = SDL_GetTicks() + BATTLE_FRAME_TIME;
+      dwTime = UTIL_NextFrameTime(dwTime, BATTLE_FRAME_TIME);
 
       PAL_BattleMakeScene();
       VIDEO_CopyEntireSurface(g_Battle.lpSceneBuf, gpScreen);
@@ -2166,7 +2166,7 @@ PAL_BattleShowPlayerAttackAnim(
       //
       // Set the time of the next frame.
       //
-      dwTime = SDL_GetTicks() + BATTLE_FRAME_TIME;
+      dwTime = UTIL_NextFrameTime(dwTime, BATTLE_FRAME_TIME);
 
       //
       // Update the gesture of enemies.
@@ -2469,7 +2469,7 @@ PAL_BattleShowPlayerPreMagicAnim(
          //
          // Set the time of the next frame.
          //
-         dwTime = SDL_GetTicks() + BATTLE_FRAME_TIME;
+         dwTime = UTIL_NextFrameTime(dwTime, BATTLE_FRAME_TIME);
 
          //
          // Update the gesture of enemies.
@@ -2578,8 +2578,8 @@ PAL_BattleShowPlayerDefMagicAnim(
       //
       // Set the time of the next frame.
       //
-      dwTime = SDL_GetTicks() +
-         (gpGlobals->g.lprgMagic[iMagicNum].wSpeed + 5) * 10;
+      dwTime = UTIL_NextFrameTime(dwTime,
+         (gpGlobals->g.lprgMagic[iMagicNum].wSpeed + 5) * 10);
 
       //
       // Magic layers offset
@@ -2809,8 +2809,8 @@ PAL_BattleShowPlayerOffMagicAnim(
       //
       // Set the time of the next frame.
       //
-      dwTime = SDL_GetTicks() +
-         (gpGlobals->g.lprgMagic[iMagicNum].wSpeed + 5) * 10;
+      dwTime = UTIL_NextFrameTime(dwTime,
+         (gpGlobals->g.lprgMagic[iMagicNum].wSpeed + 5) * 10);
 
       //
       // Magic layers offset
@@ -3048,8 +3048,8 @@ PAL_BattleShowEnemyMagicAnim(
       //
       // Set the time of the next frame.
       //
-      dwTime = SDL_GetTicks() +
-         (gpGlobals->g.lprgMagic[iMagicNum].wSpeed + 5) * 10;
+      dwTime = UTIL_NextFrameTime(dwTime,
+         (gpGlobals->g.lprgMagic[iMagicNum].wSpeed + 5) * 10);
 
       //
       // Magic layers offset
@@ -3265,8 +3265,8 @@ PAL_BattleShowPlayerSummonMagicAnim(
       //
       // Set the time of the next frame.
       //
-      dwTime = SDL_GetTicks() +
-         (gpGlobals->g.lprgMagic[wMagicNum].wSpeed + 5) * 10;
+      dwTime = UTIL_NextFrameTime(dwTime,
+         (gpGlobals->g.lprgMagic[wMagicNum].wSpeed + 5) * 10);
 
       PAL_BattleMakeScene();
       VIDEO_CopyEntireSurface(g_Battle.lpSceneBuf, gpScreen);
@@ -4727,7 +4727,7 @@ PAL_BattleEnemyPerformAction(
          LPCBITMAPRLE b = PAL_SpriteGetFrame(g_Battle.lpEffectSprite, i);
 
          PAL_DelayUntil(dwTime);
-         dwTime = SDL_GetTicks() + BATTLE_FRAME_TIME;
+         dwTime = UTIL_NextFrameTime(dwTime, BATTLE_FRAME_TIME);
 
          PAL_BattleMakeScene();
          VIDEO_CopyEntireSurface(g_Battle.lpSceneBuf, gpScreen);

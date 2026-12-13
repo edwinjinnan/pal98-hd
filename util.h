@@ -91,6 +91,12 @@ UTIL_Delay(
    unsigned int ms
 );
 
+DWORD
+UTIL_NextFrameTime(
+   DWORD dwPrev,
+   DWORD dwInterval
+);
+
 unsigned int
 UTIL_NextPowerOfTwo(
    unsigned int x

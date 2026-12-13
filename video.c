@@ -1709,6 +1709,7 @@ VIDEO_PumpShake(
 {
 #if PAL_HAS_SDL_GPU && SDL_VERSION_ATLEAST(2,0,0)
    static Uint64 s_qwLast = 0;
+   static int    s_iCost = 0;
    Uint64        now;
 
    if (!gfUseGPU || g_bRenderPaused) return;
@@ -1716,8 +1717,14 @@ VIDEO_PumpShake(
    if (!VIDEO_HD_ShakeActive() && !(VIDEO_HD_CapturePending() && SDL_GetTicks() - s_qwVideoFrame > 500)) return;
    now = SDL_GetTicks();
    if (now - s_qwLast < 16) return;
+   //
+   // 游戏正在等下一帧：补一帧要花的时间会拖过那一帧就不补。补帧只为特效顺滑，不能拖慢动画——
+   // 手机上每次出帧要等屏幕刷新，原来每帧都拖一点，大招放完画面比音效慢约 1 秒（2026-12-12 玩家反馈）。
+   //
+   if (g_dwWaitUntil != 0 && SDL_TICKS_PASSED((DWORD)now + s_iCost, g_dwWaitUntil)) return;
    s_qwLast = now;
    VIDEO_ShowFrame();
+   s_iCost = (s_iCost * 3 + (int)(SDL_GetTicks() - now) + 3) / 4;   // 最近几次补帧的平均耗时（毫秒）
 #endif
 }
 

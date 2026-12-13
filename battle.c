@@ -640,7 +640,7 @@ PAL_BattleFadeScene(
       for (j = 0; j < 6; j++)
       {
          PAL_DelayUntil(time);
-         time = SDL_GetTicks() + 16;
+         time = UTIL_NextFrameTime(time, 16);
 
          //
          // Blend the pixels in the 2 buffers, and put the result into the
@@ -770,7 +770,7 @@ PAL_BattleMain(
       //
       // Set the time of the next frame.
       //
-      dwTime = SDL_GetTicks() + BATTLE_FRAME_TIME;
+      dwTime = UTIL_NextFrameTime(dwTime, BATTLE_FRAME_TIME);
 
       //
       // Run the main frame routine.

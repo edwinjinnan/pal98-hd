@@ -294,6 +294,32 @@ UTIL_Delay(
    PAL_InterpSettle();
 }
 
+DWORD g_dwWaitUntil = 0;
+
+DWORD
+UTIL_NextFrameTime(
+   DWORD dwPrev,
+   DWORD dwInterval
+)
+/*++
+  下一帧的时刻：按上一帧的「预定时刻」往后排，而不是按「现在」往后排。
+  画一帧、出帧（手机上要等屏幕刷新）花掉的时间由下一次等待吸收，不会一帧帧累加成动画变慢——
+  2026-12-12 玩家反馈开着特效放大招音画差约 1 秒：特效期间等待里会按 60 帧补出画面，每次出帧在手机上
+  要等屏幕刷新，等待常常超时十几毫秒，原来每帧都把超时加进动画，几十帧下来画面比音效慢约 1 秒。
+  稍微落后（命中顿帧、一次出帧超时）就少等几帧追回来，保持和音效同拍；落后超过 0.25 秒（卡顿、切后台回来）
+  才从现在重新计时，不连着狂追。
+--*/
+{
+   DWORD dwNow = SDL_GetTicks();
+   DWORD dwNext = dwPrev + dwInterval;
+
+   if (SDL_TICKS_PASSED(dwNow, dwNext + 250))
+   {
+      dwNext = dwNow + dwInterval;
+   }
+   return dwNext;
+}
+
 unsigned int
 UTIL_NextPowerOfTwo(
    unsigned int x

@@ -139,7 +139,7 @@ PAL_PartyWalkTo(
    {
       PAL_DelayUntil(t);
 
-      t = SDL_GetTicks() + FRAME_TIME;
+      t = UTIL_NextFrameTime(t, FRAME_TIME);
 
       //
       // Store trail
@@ -246,7 +246,7 @@ PAL_PartyRideEventObject(
    {
       PAL_DelayUntil(t);
 
-      t = SDL_GetTicks() + FRAME_TIME;
+      t = UTIL_NextFrameTime(t, FRAME_TIME);
 
       if (yOffset < 0)
       {
@@ -2371,7 +2371,7 @@ PAL_InterpretInstruction(
             // Delay for one frame
             //
 			PAL_DelayUntil(time);
-            time = SDL_GetTicks() + FRAME_TIME;
+            time = UTIL_NextFrameTime(time, FRAME_TIME);
          } while (++i < (SHORT)(pScript->rgwOperand[2]));
       }
       break;
@@ -3355,7 +3355,7 @@ PAL_RunTriggerScript(
             {
                PAL_DelayUntil(time);
 
-               time = SDL_GetTicks() + FRAME_TIME;
+               time = UTIL_NextFrameTime(time, FRAME_TIME);
 
                if (pScript->rgwOperand[2])
                {

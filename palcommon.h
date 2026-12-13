@@ -295,7 +295,10 @@ VOID PAL_InterpTick(VOID);
 VOID PAL_InterpSettle(VOID);
 PAL_C_LINKAGE_END
 
+extern DWORD g_dwWaitUntil;   // 正在等到这个时刻出下一帧（0 = 没在等帧）：等待里补出画面的地方据此判断来不来得及
+
 #define PAL_DelayUntil(t) \
+   g_dwWaitUntil = (t); \
    PAL_ProcessEvent(); \
    while (!SDL_TICKS_PASSED(SDL_GetTicks(), (t))) \
    { \
@@ -303,6 +306,7 @@ PAL_C_LINKAGE_END
       PAL_InterpTick(); \
       SDL_Delay(1); \
    } \
+   g_dwWaitUntil = 0; \
    PAL_InterpSettle()
 
 #if SDL_VERSION_ATLEAST(2,0,0)
