@@ -549,8 +549,7 @@ PAL_StartFrame(
    //
    // Update the scene
    //
-   PAL_MakeScene();
-   VIDEO_UpdateScreen(NULL);
+   PAL_ShowScene();
 
    if (g_InputState.dwKeyPress & kKeyMenu)
    {

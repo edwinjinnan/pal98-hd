@@ -99,6 +99,11 @@ VIDEO_Shutdown(
    VOID
 );
 
+BOOL
+VIDEO_IsShaking(
+   VOID
+);
+
 VOID
 VIDEO_UpdateScreen(
    const SDL_Rect  *lpRect

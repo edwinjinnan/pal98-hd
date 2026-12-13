@@ -940,6 +940,14 @@ VIDEO_ShowFrame(
 }
 #endif
 
+BOOL
+VIDEO_IsShaking(
+   VOID
+)
+{
+   return g_wShakeTime != 0;
+}
+
 VOID
 VIDEO_UpdateScreen(
    const SDL_Rect  *lpRect
@@ -964,6 +972,9 @@ VIDEO_UpdateScreen(
    short           screenRealHeight = gpScreenReal->h;
    short           screenRealY = 0;
    BOOL            fHDShake = FALSE;
+
+   extern BOOL g_fInterpActive, g_fInterpInternal;
+   if (!g_fInterpInternal) g_fInterpActive = FALSE;   // 别处画了东西上屏（对话框、菜单、战斗……）：停止地图插帧
 
    lpRect = VIDEO_OriginRect(gpScreen, lpRect, &originRect);   // 安全区坐标 -> 画布坐标
 

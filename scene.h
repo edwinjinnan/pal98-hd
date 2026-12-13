@@ -36,6 +36,11 @@ PAL_MakeScene(
    VOID
 );
 
+VOID
+PAL_ShowScene(
+   VOID
+);
+
 BOOL
 PAL_CheckObstacleWithRange(
 	PAL_POS         pos,

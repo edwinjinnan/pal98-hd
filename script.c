@@ -189,8 +189,7 @@ PAL_PartyWalkTo(
 
       PAL_UpdatePartyGestures(TRUE);
       PAL_GameUpdate(FALSE);
-      PAL_MakeScene();
-      VIDEO_UpdateScreen(NULL);
+      PAL_ShowScene();
 
       xOffset = x * 32 + h * 16 - PAL_X(gpGlobals->viewport) - PAL_X(gpGlobals->partyoffset);
       yOffset = y * 16 + h * 8 - PAL_Y(gpGlobals->viewport) - PAL_Y(gpGlobals->partyoffset);
@@ -298,8 +297,7 @@ PAL_PartyRideEventObject(
       p->y += dy;
 
       PAL_GameUpdate(FALSE);
-      PAL_MakeScene();
-      VIDEO_UpdateScreen(NULL);
+      PAL_ShowScene();
 
       xOffset = x * 32 + h * 16 - PAL_X(gpGlobals->viewport) - PAL_X(gpGlobals->partyoffset);
       yOffset = y * 16 + h * 8 - PAL_Y(gpGlobals->viewport) - PAL_Y(gpGlobals->partyoffset);
@@ -2367,8 +2365,7 @@ PAL_InterpretInstruction(
                PAL_GameUpdate(FALSE);
             }
 
-            PAL_MakeScene();
-            VIDEO_UpdateScreen(NULL);
+            PAL_ShowScene();
 
             //
             // Delay for one frame
@@ -3366,8 +3363,7 @@ PAL_RunTriggerScript(
                }
 
                PAL_GameUpdate(pScript->rgwOperand[1] ? TRUE : FALSE);
-               PAL_MakeScene();
-               VIDEO_UpdateScreen(NULL);
+               PAL_ShowScene();
             }
          }
          wScriptEntry++;

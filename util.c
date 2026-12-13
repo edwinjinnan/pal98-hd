@@ -289,7 +289,9 @@ UTIL_Delay(
    {
       SDL_Delay(1);
       PAL_ProcessEvent();
+      PAL_InterpTick();
    }
+   PAL_InterpSettle();
 }
 
 unsigned int

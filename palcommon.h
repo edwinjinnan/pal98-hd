@@ -287,13 +287,23 @@ YJ2_Decompress(
 
 PAL_C_LINKAGE_END
 
+//
+// 等下一帧时顺手补画中间帧（地图走路 60 帧插帧，scene.c PAL_ShowScene）；没在插帧时两个调用都是空操作。
+//
+PAL_C_LINKAGE_BEGIN
+VOID PAL_InterpTick(VOID);
+VOID PAL_InterpSettle(VOID);
+PAL_C_LINKAGE_END
+
 #define PAL_DelayUntil(t) \
    PAL_ProcessEvent(); \
    while (!SDL_TICKS_PASSED(SDL_GetTicks(), (t))) \
    { \
       PAL_ProcessEvent(); \
+      PAL_InterpTick(); \
       SDL_Delay(1); \
-   }
+   } \
+   PAL_InterpSettle()
 
 #if SDL_VERSION_ATLEAST(2,0,0)
 #define PAL_DelayUntilPC(t) \
