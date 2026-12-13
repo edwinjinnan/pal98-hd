@@ -844,10 +844,17 @@ VIDEO_GPU_HDMapLoad(
       //
       // 整景图块可以是 <列>_<行>.png（原始无损）或 <列>_<行>.jpg（发行压缩包，tools/pack_compress.py；
       // 有透明的另带 <列>_<行>.a.png 灰度透明度）。两种都认。
+      // 有系统解码器的平台还认 <列>_<行>.avif（资源包原样，安卓装机不再转 JPEG，用到时解码，2026-12-12）。
       //
-      static const char *rgPat[2] = { "*.png", "*.jpg" };
+      static const char *rgPat[3] = { "*.png", "*.jpg", "*.avif" };
+      static const char *rgFmt[3] = { "%d_%d.png%n", "%d_%d.jpg%n", "%d_%d.avif%n" };
       int k;
-      for (k = 0; k < 2; k++)
+#ifdef PAL_HAS_PLATFORM_IMAGE
+      const int nPat = 3;
+#else
+      const int nPat = 2;
+#endif
+      for (k = 0; k < nPat; k++)
       {
          files = SDL_GlobDirectory(dir, rgPat[k], 0, &count);
          for (i = 0; files != NULL && i < count; i++)
@@ -855,7 +862,7 @@ VIDEO_GPU_HDMapLoad(
             const char *name = SDL_strrchr(files[i], '/');
             int         cx, cy, len = 0;
             name = name ? name + 1 : files[i];
-            if (SDL_sscanf(name, k ? "%d_%d.jpg%n" : "%d_%d.png%n", &cx, &cy, &len) == 2 && len == (int)SDL_strlen(name) &&
+            if (SDL_sscanf(name, rgFmt[k], &cx, &cy, &len) == 2 && len == (int)SDL_strlen(name) &&
                 cx >= 0 && cy >= 0 && cx < gHDMap.cols && cy < gHDMap.rows && !gHDMap.pExists[cy * gHDMap.cols + cx])
             {
                gHDMap.pExists[cy * gHDMap.cols + cx] = 1;
@@ -972,6 +979,9 @@ VIDEO_GPU_HDMapLoad(
       gHDMap.fLit ? "on" : "off", gHDMap.cfg[0].nLights, gHDMap.cfg[1].nLights);
 }
 
+static VOID VIDEO_GPU_HDPrefetchReset(VOID);
+static VOID VIDEO_GPU_HDPrefetchView(int vx, int vy);
+
 VOID
 VIDEO_GPU_SetMapContext(
    INT             iMapNum,
@@ -1001,6 +1011,11 @@ VIDEO_GPU_SetMapContext(
    if (gHD.iScale && gHD.szArt[0] != '\0' && iMapNum >= 0 && iMapNum != gHDMap.iLoaded)
    {
       VIDEO_GPU_HDMapLoad(iMapNum);
+      VIDEO_GPU_HDPrefetchReset();
+   }
+   if (iMapNum >= 0 && iMapNum == gHDMap.iLoaded)
+   {
+      VIDEO_GPU_HDPrefetchView(iViewportX, iViewportY);
    }
    if (iMapNum < 0 || !gHD.iScale || gHDMap.pEntries == NULL)
    {
@@ -1030,6 +1045,13 @@ VIDEO_GPU_HDLoadChunkFile(
       SDL_snprintf(path, sizeof(path), "%s.png", pszBase);
       pRaw = HD_ImageLoad(path);
    }
+#ifdef PAL_HAS_PLATFORM_IMAGE
+   if (pRaw == NULL)
+   {
+      SDL_snprintf(path, sizeof(path), "%s.avif", pszBase);
+      pRaw = UTIL_PlatformLoadImage(path);
+   }
+#endif
    if (pRaw == NULL) return NULL;
    pRGBA = SDL_ConvertSurface(pRaw, SDL_PIXELFORMAT_RGBA32);
    SDL_DestroySurface(pRaw);
@@ -1065,6 +1087,205 @@ VIDEO_GPU_HDLoadChunkFile(
    return pRGBA;
 }
 
+//
+// 整景图块后台预解码（2026-12-12）：安卓资源包里的地图块是 AVIF，软件解码一块几十到几百毫秒，
+// 原来装机时全部转成 JPEG（低端机要好几个小时）。现在用到时才解码，后台线程先把视口周围一圈块解好，
+// 走到新区域时块已经在内存里，不卡。主线程要的块还没解好就自己解（正在解的就等它）。
+// 线程只碰这里自己的数组（换地图时整体换掉，代数不对的结果直接丢弃），不碰 gHDMap。
+//
+#define HD_PREFETCH_THREADS  3
+#define HD_PREFETCH_MARGIN   1          // 视口外多解几圈块
+
+enum { kPFNone = 0, kPFBusy = 1, kPFReady = 2, kPFTaken = 3 };
+
+static struct
+{
+   SDL_Mutex      *pLock;
+   SDL_Condition  *pWake, *pDone;
+   SDL_Thread     *rgThread[HD_PREFETCH_THREADS];
+   BOOL            fQuit;
+   Uint32          dwGen;             // 换地图加一
+   int             iMap, cols, rows;
+   char            szArt[PAL_MAX_PATH];
+   Uint8          *pState;            // 每块：kPF*
+   SDL_Surface   **ppReady;           // 解好、还没交给主线程的块
+   int             x0, y0, x1, y1;    // 想要的块范围（含），中心优先
+} gHDPF;
+
+static BOOL
+VIDEO_GPU_HDPrefetchPick(
+   int *piIndex
+)
+/*++ 持锁调用：挑一个想要范围内、还没解的块（离范围中心最近的优先）。 --*/
+{
+   int cx, cy, best = -1, bestD = 0x7FFFFFFF;
+   int mx = (gHDPF.x0 + gHDPF.x1), my = (gHDPF.y0 + gHDPF.y1);
+   if (gHDPF.pState == NULL) return FALSE;
+   for (cy = gHDPF.y0; cy <= gHDPF.y1; cy++)
+   {
+      for (cx = gHDPF.x0; cx <= gHDPF.x1; cx++)
+      {
+         int i = cy * gHDPF.cols + cx, d;
+         if (cx < 0 || cy < 0 || cx >= gHDPF.cols || cy >= gHDPF.rows || gHDPF.pState[i] != kPFNone) continue;
+         d = SDL_abs(cx * 2 - mx) + SDL_abs(cy * 2 - my);
+         if (d < bestD) { bestD = d; best = i; }
+      }
+   }
+   if (best < 0) return FALSE;
+   *piIndex = best;
+   return TRUE;
+}
+
+static int SDLCALL
+VIDEO_GPU_HDPrefetchThread(
+   void *pData
+)
+{
+   (void)pData;
+   SDL_LockMutex(gHDPF.pLock);
+   while (!gHDPF.fQuit)
+   {
+      int i;
+      if (!VIDEO_GPU_HDPrefetchPick(&i))
+      {
+         SDL_WaitCondition(gHDPF.pWake, gHDPF.pLock);
+         continue;
+      }
+      {
+         Uint32       gen = gHDPF.dwGen;
+         char         base[PAL_MAX_PATH];
+         SDL_Surface *p;
+         gHDPF.pState[i] = kPFBusy;
+         SDL_snprintf(base, sizeof(base), "%s/map/%04d/%d_%d", gHDPF.szArt, gHDPF.iMap, i % gHDPF.cols, i / gHDPF.cols);
+         SDL_UnlockMutex(gHDPF.pLock);
+         p = VIDEO_GPU_HDLoadChunkFile(base, HD_CHUNK);
+         SDL_LockMutex(gHDPF.pLock);
+         if (gen == gHDPF.dwGen && gHDPF.pState != NULL)
+         {
+            gHDPF.ppReady[i] = p;           // 解坏了也是 NULL：主线程拿到 NULL 会自己再试一次
+            gHDPF.pState[i] = kPFReady;
+         }
+         else if (p != NULL)
+         {
+            SDL_DestroySurface(p);
+         }
+         SDL_BroadcastCondition(gHDPF.pDone);
+      }
+   }
+   SDL_UnlockMutex(gHDPF.pLock);
+   return 0;
+}
+
+static VOID
+VIDEO_GPU_HDPrefetchReset(
+   VOID
+)
+/*++ 换地图（含卸载）：丢掉旧地图没取走的结果，按新地图建表。gHDMap 已经是新地图（或已卸载）。 --*/
+{
+   int i, n;
+   if (gHDPF.pLock == NULL)
+   {
+      gHDPF.pLock = SDL_CreateMutex();
+      gHDPF.pWake = SDL_CreateCondition();
+      gHDPF.pDone = SDL_CreateCondition();
+      if (gHDPF.pLock == NULL || gHDPF.pWake == NULL || gHDPF.pDone == NULL) return;
+      for (i = 0; i < HD_PREFETCH_THREADS; i++)
+      {
+         gHDPF.rgThread[i] = SDL_CreateThread(VIDEO_GPU_HDPrefetchThread, "hd-prefetch", NULL);
+      }
+   }
+   SDL_LockMutex(gHDPF.pLock);
+   n = gHDPF.cols * gHDPF.rows;
+   for (i = 0; gHDPF.ppReady != NULL && i < n; i++)
+   {
+      if (gHDPF.ppReady[i] != NULL) SDL_DestroySurface(gHDPF.ppReady[i]);
+   }
+   SDL_free(gHDPF.ppReady);
+   SDL_free(gHDPF.pState);
+   gHDPF.ppReady = NULL;
+   gHDPF.pState = NULL;
+   gHDPF.dwGen++;
+   gHDPF.x0 = gHDPF.y0 = 0;
+   gHDPF.x1 = gHDPF.y1 = -1;
+   if (gHDMap.pExists != NULL)
+   {
+      gHDPF.iMap = gHDMap.iLoaded;
+      gHDPF.cols = gHDMap.cols;
+      gHDPF.rows = gHDMap.rows;
+      SDL_strlcpy(gHDPF.szArt, gHD.szArt, sizeof(gHDPF.szArt));
+      n = gHDPF.cols * gHDPF.rows;
+      gHDPF.pState = (Uint8 *)SDL_malloc(n);
+      gHDPF.ppReady = (SDL_Surface **)SDL_calloc(n, sizeof(SDL_Surface *));
+      if (gHDPF.pState == NULL || gHDPF.ppReady == NULL)
+      {
+         SDL_free(gHDPF.pState);
+         SDL_free(gHDPF.ppReady);
+         gHDPF.pState = NULL;
+         gHDPF.ppReady = NULL;
+      }
+      else
+      {
+         for (i = 0; i < n; i++) gHDPF.pState[i] = gHDMap.pExists[i] ? kPFNone : kPFTaken;   // 没有文件的块不解
+      }
+   }
+   else
+   {
+      gHDPF.cols = gHDPF.rows = 0;
+   }
+   SDL_UnlockMutex(gHDPF.pLock);
+}
+
+static VOID
+VIDEO_GPU_HDPrefetchView(
+   int vx,
+   int vy
+)
+/*++ 每画一帧地图：按视口（原版像素，画布左上角）告诉后台线程要哪些块。 --*/
+{
+   int s = gHD.iScale, x0, y0, x1, y1;
+   if (gHDPF.pLock == NULL || gHDPF.pState == NULL || s == 0) return;
+   x0 = (vx * s) / HD_CHUNK - HD_PREFETCH_MARGIN;
+   y0 = (vy * s) / HD_CHUNK - HD_PREFETCH_MARGIN;
+   x1 = ((vx + g_iCanvasW) * s) / HD_CHUNK + HD_PREFETCH_MARGIN;
+   y1 = ((vy + g_iCanvasH) * s) / HD_CHUNK + HD_PREFETCH_MARGIN;
+   SDL_LockMutex(gHDPF.pLock);
+   if (x0 != gHDPF.x0 || y0 != gHDPF.y0 || x1 != gHDPF.x1 || y1 != gHDPF.y1)
+   {
+      gHDPF.x0 = x0; gHDPF.y0 = y0; gHDPF.x1 = x1; gHDPF.y1 = y1;
+      SDL_BroadcastCondition(gHDPF.pWake);
+   }
+   SDL_UnlockMutex(gHDPF.pLock);
+}
+
+static SDL_Surface *
+VIDEO_GPU_HDPrefetchTake(
+   int  i,
+   BOOL *pfHave
+)
+/*++ 主线程要第 i 块：后台解好了就拿走；正在解就等它；都没有就标成自己解（后台不再碰）。 --*/
+{
+   SDL_Surface *p = NULL;
+   *pfHave = FALSE;
+   if (gHDPF.pLock == NULL || gHDPF.pState == NULL) return NULL;
+   SDL_LockMutex(gHDPF.pLock);
+   while (gHDPF.pState != NULL && gHDPF.pState[i] == kPFBusy)
+   {
+      SDL_WaitCondition(gHDPF.pDone, gHDPF.pLock);
+   }
+   if (gHDPF.pState != NULL)
+   {
+      if (gHDPF.pState[i] == kPFReady)
+      {
+         p = gHDPF.ppReady[i];
+         gHDPF.ppReady[i] = NULL;
+         *pfHave = (p != NULL);
+      }
+      gHDPF.pState[i] = kPFTaken;
+   }
+   SDL_UnlockMutex(gHDPF.pLock);
+   return p;
+}
+
 static SDL_Surface *
 VIDEO_GPU_HDMapChunk(
    int cx,
@@ -1078,7 +1299,12 @@ VIDEO_GPU_HDMapChunk(
    }
    if (gHDMap.ppChunks[i] == NULL)
    {
-      gHDMap.ppChunks[i] = VIDEO_GPU_HDLoadChunkFile(PAL_va(0, "%s/map/%04d/%d_%d", gHD.szArt, gHDMap.iLoaded, cx, cy), HD_CHUNK);
+      BOOL fHave;
+      gHDMap.ppChunks[i] = VIDEO_GPU_HDPrefetchTake(i, &fHave);
+      if (!fHave)
+      {
+         gHDMap.ppChunks[i] = VIDEO_GPU_HDLoadChunkFile(PAL_va(0, "%s/map/%04d/%d_%d", gHD.szArt, gHDMap.iLoaded, cx, cy), HD_CHUNK);
+      }
       if (gHDMap.ppChunks[i] == NULL)
       {
          gHDMap.pExists[i] = 0;
