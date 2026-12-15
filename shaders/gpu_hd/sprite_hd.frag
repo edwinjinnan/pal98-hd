@@ -9,6 +9,7 @@
 layout(location = 0) in vec2 v_src;
 layout(location = 1) flat in uvec4 v_params;
 layout(location = 2) in vec2 v_hd;
+layout(location = 3) in vec2 v_fill;
 
 layout(location = 0) out vec4 o_color;
 
@@ -16,6 +17,7 @@ layout(set = 2, binding = 0) uniform sampler2D u_atlas;    // 原版图集：R =
 layout(set = 2, binding = 1) uniform sampler2D u_hdAtlas;  // 高清图集 RGBA
 layout(set = 2, binding = 2) uniform sampler2D u_hdScreen; // 目标高清副本的拷贝，给阴影读
 layout(set = 2, binding = 3) uniform sampler2D u_palette;  // 当前调色板（单色剪影用）
+layout(set = 2, binding = 4) uniform sampler2D u_chunks;   // 地图整景图块（每块 512 见方，按槽位排）
 
 const uint MODE_NORMAL = 0u;
 const uint MODE_SHIFT  = 1u;
@@ -29,7 +31,9 @@ void main()
     uint mode = v_params.x;
     int shift = int(v_params.y) - 128;
     int color = int(v_params.z);
-    uint hdKind = v_params.w;   // 0 = 无高清图，1 = 精灵（轮廓取高清 alpha），2 = 地图地块（轮廓取原版），3 = 字
+    uint hdKind = v_params.w & 15u;   // 0 = 无高清图，1 = 精灵（轮廓取高清 alpha），2 = 地图地块（轮廓取原版），3 = 字
+    bool hasChunk = (v_params.w & 16u) != 0u;   // 地图地块：这一片的整景图块在纹理里
+    bool hasFill = (v_params.w & 32u) != 0u;    // 地图地块：有填充地块高清版
     bool hasHD = hdKind != 0u;
 
     if (mode == MODE_FILL)
@@ -60,28 +64,43 @@ void main()
         return;
     }
 
-    vec4 t = texelFetch(u_hdAtlas, ivec2(v_hd), 0);
-    if (hdKind == 3u)
-    {
-        // 字：高清字形的覆盖度做轮廓，颜色用原版传进来的调色板色
-        if (t.a < 0.5)
-        {
-            discard;
-        }
-        o_color = vec4(texelFetch(u_palette, ivec2(color, 0), 0).rgb, 0.6);   // a=0.6：字，不打光
-        return;
-    }
+    vec4 t;
     if (hdKind == 2u)
     {
-        // 地块：整景图裁出来的矩形不透明，轮廓按原版地块（原版图集 G 位）
+        // 地图地块（2026-12-14 起逐像素）：轮廓按原版地块；整景图这一像素透明就用填充地块高清版，再没有就显示原版像素。
+        // 原来是整块裁进高清图集、块里有一个透明像素就整块退回原版（墙边一条条原版、图集几秒满一次）。
         if (texelFetch(u_atlas, ivec2(v_src), 0).g < 0.5)
         {
             discard;
         }
+        t = hasChunk ? texelFetch(u_chunks, ivec2(v_hd), 0) : vec4(0.0);
+        if (t.a < 0.5 && hasFill)
+        {
+            t = texelFetch(u_hdAtlas, ivec2(v_fill), 0);
+        }
+        if (t.a < 0.5)
+        {
+            o_color = vec4(0.0);   // a = 0：这一像素显示原版
+            return;
+        }
     }
-    else if (t.a < 0.5)
+    else
     {
-        discard;
+        t = texelFetch(u_hdAtlas, ivec2(v_hd), 0);
+        if (hdKind == 3u)
+        {
+            // 字：高清字形的覆盖度做轮廓，颜色用原版传进来的调色板色
+            if (t.a < 0.5)
+            {
+                discard;
+            }
+            o_color = vec4(texelFetch(u_palette, ivec2(color, 0), 0).rgb, 0.6);   // a=0.6：字，不打光
+            return;
+        }
+        if (t.a < 0.5)
+        {
+            discard;
+        }
     }
 
     vec3 rgb = t.rgb;

@@ -1171,6 +1171,8 @@ VIDEO_GPU_AddInstance(
       pHD->hdY = gHD.fPending ? gHD.wPendingY : 0;
       pHD->padX = fPad ? gHD.wPendingPadX : 0;
       pHD->padY = fPad ? gHD.wPendingPadY : 0;
+      pHD->fillX = (gHD.fPending && gHD.fPendingFill) ? gHD.wPendingFillX : 0;
+      pHD->fillY = (gHD.fPending && gHD.fPendingFill) ? gHD.wPendingFillY : 0;
 
       //
       // 有高清图的精灵（人物、敌人、道具、头像）不再画进原版层：否则高清图透明、原版不透明的地方会
@@ -1184,6 +1186,62 @@ VIDEO_GPU_AddInstance(
       }
    }
    gHD.fPending = FALSE;
+}
+
+static int
+VIDEO_GPU_FloorDiv(
+   int a,
+   int b
+)
+{
+   return a >= 0 ? a / b : -((-a + b - 1) / b);
+}
+
+static VOID
+VIDEO_GPU_HDAddMapTile(
+   GPUSURFACE       *pTarget,
+   int               x,
+   int               y,
+   const ATLASENTRY *pEntry,
+   int               iMode,
+   int               iColorShift,
+   BYTE              bColor,
+   int               dx,
+   int               dy
+)
+/*++
+  地图地块（VIDEO_GPU_HDPrepareRLE 记下了整块左上角的地图坐标）：按整景图块边界（每块 HD_CHUNK / 倍数 个原版像素）
+  拆成几片，每片一个实例（原版层拆开画像素完全一样），高清层从整景图块纹理里这一片的位置逐像素取色。
+  (x, y, pEntry->w, pEntry->h) 是要画的部分（屏幕外的部分已裁掉，(dx, dy) 是它在整块里的偏移）。
+--*/
+{
+   int    s = gHD.iScale, Q = HD_CHUNK / gHD.iScale;
+   int    tmx = gHD.iPendingMX, tmy = gHD.iPendingMY;          // 整块左上角（地图像素）
+   int    mx0 = tmx + dx, my0 = tmy + dy, mx1 = mx0 + pEntry->w, my1 = my0 + pEntry->h;
+   BOOL   fFill = gHD.fPendingFill;
+   Uint16 fx = gHD.wPendingFillX, fy = gHD.wPendingFillY;
+   int    px, py, nx, ny;
+
+   for (py = my0; py < my1; py = ny)
+   {
+      int cy = VIDEO_GPU_FloorDiv(py, Q);
+      ny = SDL_min(my1, (cy + 1) * Q);
+      for (px = mx0; px < mx1; px = nx)
+      {
+         int cx = VIDEO_GPU_FloorDiv(px, Q);
+         int slot = VIDEO_GPU_HDMapChunkSlot(cx, cy);
+         nx = SDL_min(mx1, (cx + 1) * Q);
+         gHD.fPending = TRUE;
+         gHD.bPending = (Uint8)(2 | (slot >= 0 ? 16 : 0) | (fFill ? 32 : 0));
+         gHD.wPendingX = slot >= 0 ? (Uint16)((slot % HD_CHUNK_SLOTS_X) * HD_CHUNK + (px - cx * Q) * s) : 0;
+         gHD.wPendingY = slot >= 0 ? (Uint16)((slot / HD_CHUNK_SLOTS_X) * HD_CHUNK + (py - cy * Q) * s) : 0;
+         gHD.fPendingFill = fFill;
+         gHD.wPendingFillX = (Uint16)(fx + (px - tmx) * s);
+         gHD.wPendingFillY = (Uint16)(fy + (py - tmy) * s);
+         VIDEO_GPU_AddInstance(pTarget, x + (px - mx0), y + (py - my0), nx - px, ny - py,
+            pEntry->x + (px - mx0), pEntry->y + (py - my0), iMode, iColorShift, bColor);
+      }
+   }
 }
 
 VOID
@@ -1686,8 +1744,15 @@ VIDEO_GPU_DrawRLE(
       gGPU.rgShadowAreas[gGPU.nShadowAreas++] = area;
    }
 
-   VIDEO_GPU_AddInstance(pTarget, x, y, pEntry->w, pEntry->h,
-      pEntry->x, pEntry->y, iMode, iColorShift, bColor);
+   if (gHD.iScale && gHD.fPending && gHD.bPending == 2)
+   {
+      VIDEO_GPU_HDAddMapTile(pTarget, x, y, pEntry, iMode, iColorShift, bColor, x - PAL_X(pos), y - PAL_Y(pos));
+   }
+   else
+   {
+      VIDEO_GPU_AddInstance(pTarget, x, y, pEntry->w, pEntry->h,
+         pEntry->x, pEntry->y, iMode, iColorShift, bColor);
+   }
 
    return !gGPU.fVerify;
 }
@@ -2999,6 +3064,11 @@ VIDEO_GPU_Present(
    Uint32                        uiOffset;
    SDL_Rect                      rgShown[MAX_SHOWN_RECTS];
    int                           nShown = 1, i;
+
+   if (gHD.iScale)
+   {
+      VIDEO_GPU_HDFrameStats();
+   }
 
    VIDEO_GPU_FlushBatch();
    pCommands = VIDEO_GPU_Commands();

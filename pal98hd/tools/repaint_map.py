@@ -22,7 +22,8 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(__file__))
-from align import align  # noqa: E402
+from align import align, black_holes  # noqa: E402
+from produce_map import fill_mask  # noqa: E402
 from imgapi import DEFAULT_MODEL, edit  # noqa: E402
 from palfmt import read_palettes, rle_decode, rle_key, sprite_frames  # noqa: E402
 import struct
@@ -172,6 +173,7 @@ def main():
     os.makedirs(mdir, exist_ok=True)
     X0, Y0 = x0 * S, y0 * S
     X1, Y1 = X0 + W * S, Y0 + H * S
+    holes = black_holes(hd, rgb1, S, fill_mask(a.map, (x0, y0, x1, y1)))
     n = 0
     for cy in range(Y0 // CHUNK, (Y1 - 1) // CHUNK + 1):
         for cx in range(X0 // CHUNK, (X1 - 1) // CHUNK + 1):
@@ -186,8 +188,10 @@ def main():
                 own = np.ones(new.shape[:2], bool)
             else:
                 own = (dst[..., :3] == old[by0 - Y0:by1 - Y0, bx0 - X0:bx1 - X0]).all(-1) & (dst[..., 3] == 255)
-            dst[own, :3] = new[own]
-            dst[own, 3] = 255
+            hole = holes[by0 - Y0:by1 - Y0, bx0 - X0:bx1 - X0]   # 纯黑但原版看得见：留透明（tools/align.py black_holes）
+            dst[own & ~hole, :3] = new[own & ~hole]
+            dst[own & ~hole, 3] = 255
+            dst[own & hole, 3] = 0
             Image.fromarray(blk, "RGBA").save(path)
             n += 1
     # 5. 静态道具：按原版轮廓从重绘图里切出来
