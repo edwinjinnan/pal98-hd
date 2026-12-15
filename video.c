@@ -2384,8 +2384,8 @@ VIDEO_AmbientCompose(
          Uint32 *dst = (Uint32 *)((Uint8 *)pTmp->pixels + y * pTmp->pitch);
          int     ddx = x < fx ? fx - x : (x >= fx + fw ? x - (fx + fw - 1) : 0);
          int     ddy = y < fy ? fy - y : (y >= fy + fh ? y - (fy + fh - 1) : 0);
-         float   far = SDL_min(1.0f, SDL_sqrtf((float)(ddx * ddx + ddy * ddy)) / (0.45f * SH));
-         float   k = 0.92f + (0.55f - 0.92f) * far * far * (3 - 2 * far);
+         float   dist = SDL_min(1.0f, SDL_sqrtf((float)(ddx * ddx + ddy * ddy)) / (0.45f * SH));
+         float   k = 0.92f + (0.55f - 0.92f) * dist * dist * (3 - 2 * dist);
          if (ddx == 0 && ddy == 0)
          {
             // 帧内：保留第 1 步的清晰像素（pTmp 原样）
