@@ -58,9 +58,13 @@ HD_ImageLoad(
 #define HD_SLOTS        16384
 #define HD_MAX_SCALE    8
 #define HD_CHUNK        512
-#define HD_MAP_SLOTS    65536
+#define HD_CHUNK_SLOTS_X 8             // 整景图块纹理：8×4 个 512 见方的槽（4096×2048），按最久没用的换
+#define HD_CHUNK_SLOTS_Y 4
+#define HD_CHUNK_SLOTS  (HD_CHUNK_SLOTS_X * HD_CHUNK_SLOTS_Y)
 #define HD_MAP_W        (64 * 32 + 16)
 #define HD_MAP_H        (128 * 16 + 8)
+#define HD_RETRY_MS     2000            // 高清图读失败后隔多久再试（2026-12-14：原来一次失败就整张图 / 整局退回原版）
+#define HD_CHUNK_BUDGET 96              // 解码后常驻的整景图块 + 法线深度块上限（每块 1 MiB），超了丢掉离视口远的
 
 enum { kHDFile = 1, kHDBad = 2, kHDPanel = 3 };   // kHDPanel：运行时按尺寸拼的国风面板（VIDEO_HD_RegisterPanelRLE）
 
@@ -72,6 +76,7 @@ typedef struct tagGPUHDINSTANCE
    Uint8  mode, shift, color, hd;   // hd: 0 = 无高清图，1 = 精灵（轮廓取高清 alpha），2 = 地图地块（轮廓取原版）
    Uint16 hdX, hdY;
    Uint16 padX, padY;               // 超框精灵：高清图比原版帧四周各多出这么多高清像素，四边形跟着外扩
+   Uint16 fillX, fillY;             // 地图地块：填充地块高清版在高清图集里对应这一片的左上角（hd 带 32 时有效）
 } GPUHDINSTANCE;
 
 typedef struct tagHDENTRY
@@ -81,6 +86,7 @@ typedef struct tagHDENTRY
    Uint32 epoch;    // 装进高清图集时的图集代数；与当前代数不同就要重新装
    Uint16 x, y, w, h;   // 在高清图集里的位置和大小（超框精灵含外扩）
    Uint16 padX, padY;   // 超框精灵四周外扩（高清像素），其余为 0
+   Uint64 qwRetryAt;    // 读图失败后，到这个时刻（SDL_GetTicks 毫秒）之前不再试；0 = 没失败过
 } HDENTRY;
 
 typedef struct tagHDEFFECTPARAMS
@@ -148,7 +154,8 @@ static struct
    BOOL                     fNoSave;         // 自动测试时不改玩家存的设置
    BOOL                     fAmbient;        // 过场（RNG）播放中：安全区外用当前画面放大模糊铺满
    BOOL                     fAutoPack;       // 没设环境变量、自动找到了 hd2d 美术包（手机 / 平板）
-   SDL_GPUTexture          *pAtlas;          // RGBA8 高清图集
+   SDL_GPUTexture          *pAtlas;          // RGBA8 高清图集（精灵、字、填充地块；地图整景图不进这里）
+   SDL_GPUTexture          *pChunkTex;       // 地图整景图块（HD_CHUNK_SLOTS 个槽，2026-12-14）
    SDL_GPUTexture          *pScratch;        // RGBA8 高清副本的拷贝（阴影、水波读它）
    SDL_GPUTexture          *pIndex;          // 玩家看到的画面的高清副本（对应 pIndexTexture）
    SDL_GPUTexture          *pScreen;         // 最终合成结果
@@ -163,6 +170,9 @@ static struct
    Uint8                    bPending;        // 1 = 精灵，2 = 地图地块，3 = 字
    Uint16                   wPendingX, wPendingY;
    Uint16                   wPendingPadX, wPendingPadY;   // 精灵的超框外扩（只在 bPending == 1 时有意义）
+   BOOL                     fPendingFill;                 // 地图地块：有填充地块高清版（在高清图集 wPendingFillX/Y）
+   Uint16                   wPendingFillX, wPendingFillY;
+   int                      iPendingMX, iPendingMY;       // 地图地块：整块左上角的地图像素坐标
 
    HDENTRY                 *pEntries;
    Uint32                   dwEpoch;
@@ -177,6 +187,7 @@ static struct
 
    // 统计
    DWORD                    dwHits, dwLoads, dwFrames;
+   DWORD                    dwChunkLoads;    // 主线程自己解码的整景图块（后台预解码没赶上）
 } gHD;
 
 static struct
@@ -193,7 +204,11 @@ static struct
    int           cols, rows;
    Uint8        *pExists;          // 每块是否有文件
    SDL_Surface **ppChunks;         // 已解码的块
-   HDENTRY      *pEntries;         // 地块实例（按位置）→ 高清图集位置
+   Sint8        *pSlot;            // 每块在整景图块纹理里的槽，-1 = 不在
+   int           rgSlotChunk[HD_CHUNK_SLOTS];   // 每个槽装的块号，-1 = 空
+   Uint32        rgSlotUse[HD_CHUNK_SLOTS];     // 每个槽最近一次用到的序号（换槽挑最小的）
+   Uint32        dwUse;
+   Uint64       *pqwRetry;         // 每块读失败后的下次重试时刻：前 cols*rows 个整景图块，后 cols*rows 个法线深度块
    DWORD         dwHits;
 
    // 光影：map/<地图号>/g/<列>_<行>.png（法线 xyz + 深度），map/<地图号>/lights.txt
@@ -693,13 +708,25 @@ VIDEO_GPU_HDFind(
    if (pEntry->epoch != gHD.dwEpoch || pEntry->w != w + 2 * pEntry->padX || pEntry->h != h + 2 * pEntry->padY)
    {
       int          padX = 0, padY = 0;
-      SDL_Surface *pRGBA = (pEntry->state == kHDPanel) ? VIDEO_HD_BuildPanel(w, h, 14 * gHD.iScale)
-                         : fSprite ? VIDEO_GPU_HDLoadSprite(key, uiWidth, uiHeight, &padX, &padY)
-                                   : VIDEO_GPU_HDLoadPicture(key, w, h);
+      SDL_Surface *pRGBA;
+      if (SDL_GetTicks() < pEntry->qwRetryAt)
+      {
+         return NULL;                     // 刚读失败过：这段时间照原版画，到点再试
+      }
+      pRGBA = (pEntry->state == kHDPanel) ? VIDEO_HD_BuildPanel(w, h, 14 * gHD.iScale)
+            : fSprite ? VIDEO_GPU_HDLoadSprite(key, uiWidth, uiHeight, &padX, &padY)
+                      : VIDEO_GPU_HDLoadPicture(key, w, h);
       if (pRGBA == NULL)
       {
-         UTIL_LogOutput(LOGLEVEL_ERROR, "[HD] cannot load %016llx.png\n", (unsigned long long)key);
-         pEntry->state = kHDBad;
+         //
+         // 条目来自启动时的文件索引，文件是在的；读不出多半是一时的（内存紧、存储忙）。
+         // 原来直接标坏，这张图整局都退回原版（用户反馈「玩着玩着高清掉了」）；改成隔 HD_RETRY_MS 再试。
+         //
+         if (pEntry->qwRetryAt == 0)
+         {
+            UTIL_LogOutput(LOGLEVEL_ERROR, "[HD] cannot load %016llx.png, will retry\n", (unsigned long long)key);
+         }
+         pEntry->qwRetryAt = SDL_GetTicks() + HD_RETRY_MS;
          return NULL;
       }
       if (!VIDEO_GPU_HDPlaceOrReset(pRGBA->w, pRGBA->h, &pEntry->x, &pEntry->y))
@@ -772,6 +799,31 @@ VIDEO_GPU_HDDump(
 //
 
 static VOID
+VIDEO_GPU_HDFrameStats(
+   VOID
+)
+/*++
+  每次上屏调用（2026-12-14，用户反馈大地图走路卡顿）：两次上屏间隔超过 40ms、且这段时间里高清层干了活（读图、主线程解地图块、
+  图集满重置），写一行日志。不干活的长间隔（等按键、对话）不写。手机日志 save/sdlpal.log 里也能看到。
+--*/
+{
+   static Uint64 s_qwLast;
+   static DWORD  s_dwLoads, s_dwChunks, s_dwEpoch;
+   Uint64        now = SDL_GetTicksNS();
+   if (s_qwLast != 0 && now - s_qwLast > 40 * SDL_NS_PER_MS &&
+       (gHD.dwLoads != s_dwLoads || gHD.dwChunkLoads != s_dwChunks || gHD.dwEpoch != s_dwEpoch))
+   {
+      UTIL_LogOutput(LOGLEVEL_WARNING, "[HD] slow frame %u ms: %u loads, %u chunk decodes, %u atlas resets\n",
+         (unsigned)((now - s_qwLast) / SDL_NS_PER_MS), (unsigned)(gHD.dwLoads - s_dwLoads),
+         (unsigned)(gHD.dwChunkLoads - s_dwChunks), (unsigned)(gHD.dwEpoch - s_dwEpoch));
+   }
+   s_qwLast = now;
+   s_dwLoads = gHD.dwLoads;
+   s_dwChunks = gHD.dwChunkLoads;
+   s_dwEpoch = gHD.dwEpoch;
+}
+
+static VOID
 VIDEO_GPU_HDMapUnload(
    VOID
 )
@@ -806,10 +858,12 @@ VIDEO_GPU_HDMapUnload(
    gHDMap.gbufMap = -1;
    SDL_free(gHDMap.ppChunks);
    SDL_free(gHDMap.pExists);
-   SDL_free(gHDMap.pEntries);
+   SDL_free(gHDMap.pSlot);
+   SDL_free(gHDMap.pqwRetry);
    gHDMap.ppChunks = NULL;
    gHDMap.pExists = NULL;
-   gHDMap.pEntries = NULL;
+   gHDMap.pSlot = NULL;
+   gHDMap.pqwRetry = NULL;
    gHDMap.iLoaded = -1;
 }
 
@@ -831,8 +885,17 @@ VIDEO_GPU_HDMapLoad(
    gHDMap.rows = (HD_MAP_H * gHD.iScale + HD_CHUNK - 1) / HD_CHUNK;
    gHDMap.pExists = (Uint8 *)SDL_calloc(gHDMap.cols * gHDMap.rows, 1);
    gHDMap.ppChunks = (SDL_Surface **)SDL_calloc(gHDMap.cols * gHDMap.rows, sizeof(SDL_Surface *));
-   gHDMap.pEntries = (HDENTRY *)SDL_calloc(HD_MAP_SLOTS, sizeof(HDENTRY));
-   if (gHDMap.pExists == NULL || gHDMap.ppChunks == NULL || gHDMap.pEntries == NULL)
+   gHDMap.pSlot = (Sint8 *)SDL_malloc(gHDMap.cols * gHDMap.rows);
+   gHDMap.pqwRetry = (Uint64 *)SDL_calloc(2 * gHDMap.cols * gHDMap.rows, sizeof(Uint64));
+   if (gHDMap.pSlot != NULL)
+   {
+      SDL_memset(gHDMap.pSlot, -1, gHDMap.cols * gHDMap.rows);
+   }
+   for (i = 0; i < HD_CHUNK_SLOTS; i++)
+   {
+      gHDMap.rgSlotChunk[i] = -1;      // 换地图：槽全空（纹理内容不用清，块号对不上就不会读到）
+   }
+   if (gHDMap.pExists == NULL || gHDMap.ppChunks == NULL || gHDMap.pSlot == NULL || gHDMap.pqwRetry == NULL)
    {
       VIDEO_GPU_HDMapUnload();
       gHDMap.iLoaded = iMap;
@@ -1017,7 +1080,7 @@ VIDEO_GPU_SetMapContext(
    {
       VIDEO_GPU_HDPrefetchView(iViewportX, iViewportY);
    }
-   if (iMapNum < 0 || !gHD.iScale || gHDMap.pEntries == NULL)
+   if (iMapNum < 0 || !gHD.iScale || gHDMap.pExists == NULL || HD_CHUNK % gHD.iScale != 0)   // 整景图块要按原版整像素切片
    {
       gHDMap.pBase = NULL;
    }
@@ -1236,11 +1299,70 @@ VIDEO_GPU_HDPrefetchReset(
 }
 
 static VOID
+VIDEO_GPU_HDMapTrim(
+   int x0,
+   int y0,
+   int x1,
+   int y1
+)
+/*++
+  解码后的整景图块 / 法线深度块原来换地图前一直留着：大地图 289 + 289 块、每块 1 MiB，走遍约 578 MiB（2026-12-14）。
+  常驻（含后台解好没取的）超过 HD_CHUNK_BUDGET 块时，丢掉想要范围（x0..x1, y0..y1，已含预解码的一圈）再往外一圈以外的块，直到回到上限以内：
+  地块早已裁进高清图集，用不着它们；图集重置或走回来时再解——整景图块标回「没解」，后台线程会先解好。
+--*/
+{
+   int i, n, have = 0;
+   if (gHDMap.ppChunks == NULL)
+   {
+      return;
+   }
+   n = gHDMap.cols * gHDMap.rows;
+   SDL_LockMutex(gHDPF.pLock);
+   for (i = 0; i < n; i++)
+   {
+      have += (gHDMap.ppChunks[i] != NULL) + (gHDMap.ppG != NULL && gHDMap.ppG[i] != NULL) +
+              (gHDPF.ppReady != NULL && gHDPF.ppReady[i] != NULL);
+   }
+   for (i = 0; i < n && have > HD_CHUNK_BUDGET; i++)
+   {
+      int cx = i % gHDMap.cols, cy = i / gHDMap.cols;
+      if (cx >= x0 - 1 && cx <= x1 + 1 && cy >= y0 - 1 && cy <= y1 + 1)
+      {
+         continue;
+      }
+      if (gHDPF.ppReady != NULL && gHDPF.ppReady[i] != NULL)     // 后台解好、主线程没来得及取（人已经走远）
+      {
+         SDL_DestroySurface(gHDPF.ppReady[i]);
+         gHDPF.ppReady[i] = NULL;
+         gHDPF.pState[i] = kPFNone;
+         have--;
+      }
+      if (gHDMap.ppChunks[i] != NULL)
+      {
+         SDL_DestroySurface(gHDMap.ppChunks[i]);
+         gHDMap.ppChunks[i] = NULL;
+         have--;
+         if (gHDPF.pState != NULL && gHDPF.pState[i] == kPFTaken)
+         {
+            gHDPF.pState[i] = kPFNone;
+         }
+      }
+      if (gHDMap.ppG != NULL && gHDMap.ppG[i] != NULL)
+      {
+         SDL_DestroySurface(gHDMap.ppG[i]);
+         gHDMap.ppG[i] = NULL;
+         have--;
+      }
+   }
+   SDL_UnlockMutex(gHDPF.pLock);
+}
+
+static VOID
 VIDEO_GPU_HDPrefetchView(
    int vx,
    int vy
 )
-/*++ 每画一帧地图：按视口（原版像素，画布左上角）告诉后台线程要哪些块。 --*/
+/*++ 每画一帧地图：按视口（原版像素，画布左上角）告诉后台线程要哪些块；常驻块太多时丢掉远处的。 --*/
 {
    int s = gHD.iScale, x0, y0, x1, y1;
    if (gHDPF.pLock == NULL || gHDPF.pState == NULL || s == 0) return;
@@ -1255,6 +1377,7 @@ VIDEO_GPU_HDPrefetchView(
       SDL_BroadcastCondition(gHDPF.pWake);
    }
    SDL_UnlockMutex(gHDPF.pLock);
+   VIDEO_GPU_HDMapTrim(x0, y0, x1, y1);
 }
 
 static SDL_Surface *
@@ -1300,14 +1423,23 @@ VIDEO_GPU_HDMapChunk(
    if (gHDMap.ppChunks[i] == NULL)
    {
       BOOL fHave;
+      if (SDL_GetTicks() < gHDMap.pqwRetry[i])
+      {
+         return NULL;                     // 刚读失败过：这段时间照原版画，到点再试
+      }
       gHDMap.ppChunks[i] = VIDEO_GPU_HDPrefetchTake(i, &fHave);
       if (!fHave)
       {
          gHDMap.ppChunks[i] = VIDEO_GPU_HDLoadChunkFile(PAL_va(0, "%s/map/%04d/%d_%d", gHD.szArt, gHDMap.iLoaded, cx, cy), HD_CHUNK);
+         gHD.dwChunkLoads++;
       }
       if (gHDMap.ppChunks[i] == NULL)
       {
-         gHDMap.pExists[i] = 0;
+         //
+         // 换地图时登记过，文件是在的；读不出多半是一时的。原来 pExists 清零，换地图前这片都退回原版；
+         // 改成隔 HD_RETRY_MS 再试（VIDEO_GPU_HDMapChunkSlot 下次再试）。
+         //
+         gHDMap.pqwRetry[i] = SDL_GetTicks() + HD_RETRY_MS;
          return NULL;
       }
       if (gHDMap.ppChunks[i] != NULL)
@@ -1318,128 +1450,59 @@ VIDEO_GPU_HDMapChunk(
    return gHDMap.ppChunks[i];
 }
 
-static HDENTRY *
-VIDEO_GPU_HDFindMapTile(
-   int  mx,
-   int  my,
-   UINT uiWidth,
-   UINT uiHeight
+static int
+VIDEO_GPU_HDMapChunkSlot(
+   int cx,
+   int cy
 )
 /*++
-  地图像素 (mx, my) 处、uiWidth x uiHeight 的地块：从整景图里裁出来并保证在高清图集里。
-  整景图没覆盖到这块（任何一部分缺图）就返回 NULL，这块照原版画。
+  地图整景图块 (cx, cy) 在整景图块纹理里的槽；没有这块 / 这次没读出来返回 -1（这一片照填充地块高清版 / 原版画）。
+  不在纹理里就解码（后台预解码多半已经解好）、挑一个空槽或最久没用的槽上传。换掉别的块前先把已排队的绘制画掉。
+  2026-12-14 起地图地块直接从这里逐像素取色，不再按位置一块块裁进高清图集：原来每走几屏图集就满、整个清空，
+  清空那一帧画面上所有地块和人物都要重拼重解（大地图走路卡顿），且块里一个透明像素就整块退回原版（墙边一条条原版）。
 --*/
 {
-   int          s = gHD.iScale;
-   int          w = (int)uiWidth * s, h = (int)uiHeight * s;
-   int          X0 = mx * s, Y0 = my * s, X1 = X0 + w, Y1 = Y0 + h;
-   Uint64       key = (((Uint64)(Uint16)mx << 48) | ((Uint64)(Uint16)my << 32) | ((Uint64)uiWidth << 16) | uiHeight) | 1;
-   Uint32       i = (Uint32)((key * FNV_PRIME) >> 40) & (HD_MAP_SLOTS - 1);
-   HDENTRY     *pEntry;
-   int          cx, cy;
-   SDL_Surface *pTile;
-
-   if (gHDMap.pEntries == NULL)
+   int          i, k, best = -1;
+   SDL_Surface *p;
+   if (gHD.pChunkTex == NULL || gHDMap.pSlot == NULL || cx < 0 || cy < 0 || cx >= gHDMap.cols || cy >= gHDMap.rows)
    {
-      return NULL;
+      return -1;
    }
-   while (gHDMap.pEntries[i].key != 0 && gHDMap.pEntries[i].key != key)
+   i = cy * gHDMap.cols + cx;
+   if (gHDMap.pSlot[i] >= 0)
    {
-      i = (i + 1) & (HD_MAP_SLOTS - 1);
+      gHDMap.rgSlotUse[gHDMap.pSlot[i]] = ++gHDMap.dwUse;
+      gHDMap.dwHits++;
+      return gHDMap.pSlot[i];
    }
-   pEntry = &gHDMap.pEntries[i];
-   if (pEntry->key == key)
+   p = VIDEO_GPU_HDMapChunk(cx, cy);
+   if (p == NULL)
    {
-      if (pEntry->state == kHDBad)
+      return -1;
+   }
+   for (k = 0; k < HD_CHUNK_SLOTS; k++)
+   {
+      if (gHDMap.rgSlotChunk[k] < 0)
       {
-         return NULL;
+         best = k;
+         break;
       }
-      if (pEntry->epoch == gHD.dwEpoch)
+      if (best < 0 || gHDMap.rgSlotUse[k] < gHDMap.rgSlotUse[best])
       {
-         gHDMap.dwHits++;
-         return pEntry;
-      }
-   }
-   pEntry->key = key;
-
-   //
-   // 地图边缘的地块会伸到地图像素坐标之外，那部分不会被看到；按缺图处理，这块照原版画。
-   //
-   if (X0 < 0 || Y0 < 0)
-   {
-      pEntry->state = kHDBad;
-      return NULL;
-   }
-   for (cy = Y0 / HD_CHUNK; cy <= (Y1 - 1) / HD_CHUNK; cy++)
-   {
-      for (cx = X0 / HD_CHUNK; cx <= (X1 - 1) / HD_CHUNK; cx++)
-      {
-         if (VIDEO_GPU_HDMapChunk(cx, cy) == NULL)
-         {
-            pEntry->state = kHDBad;
-            return NULL;
-         }
+         best = k;
       }
    }
-
-   pTile = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32);
-   if (pTile == NULL)
+   if (gHDMap.rgSlotChunk[best] >= 0)
    {
-      return NULL;
+      VIDEO_GPU_FlushBatch();          // 已排队的绘制还引用着要换掉的块
+      gHDMap.pSlot[gHDMap.rgSlotChunk[best]] = -1;
    }
-   for (cy = Y0 / HD_CHUNK; cy <= (Y1 - 1) / HD_CHUNK; cy++)
-   {
-      for (cx = X0 / HD_CHUNK; cx <= (X1 - 1) / HD_CHUNK; cx++)
-      {
-         SDL_Surface *pChunk = VIDEO_GPU_HDMapChunk(cx, cy);
-         SDL_Rect     src, dst;
-         src.x = SDL_max(X0, cx * HD_CHUNK) - cx * HD_CHUNK;
-         src.y = SDL_max(Y0, cy * HD_CHUNK) - cy * HD_CHUNK;
-         src.w = SDL_min(X1, (cx + 1) * HD_CHUNK) - SDL_max(X0, cx * HD_CHUNK);
-         src.h = SDL_min(Y1, (cy + 1) * HD_CHUNK) - SDL_max(Y0, cy * HD_CHUNK);
-         dst.x = SDL_max(X0, cx * HD_CHUNK) - X0;
-         dst.y = SDL_max(Y0, cy * HD_CHUNK) - Y0;
-         dst.w = src.w;
-         dst.h = src.h;
-         SDL_BlitSurface(pChunk, &src, pTile, &dst);
-      }
-   }
-
-   //
-   // 整景图只画了一部分区域，区域外是透明的；这块里有透明像素就说明没画全，照原版画。
-   //
-   {
-      int yy, xx;
-      for (yy = 0; yy < h; yy++)
-      {
-         const BYTE *row = (const BYTE *)pTile->pixels + yy * pTile->pitch;
-         for (xx = 0; xx < w; xx++)
-         {
-            if (row[xx * 4 + 3] < 128)
-            {
-               SDL_DestroySurface(pTile);
-               pEntry->state = kHDBad;
-               return NULL;
-            }
-         }
-      }
-   }
-
-   if (!VIDEO_GPU_HDPlaceOrReset(w, h, &pEntry->x, &pEntry->y))
-   {
-      SDL_DestroySurface(pTile);
-      pEntry->state = kHDBad;
-      return NULL;
-   }
-   VIDEO_GPU_HDUpload(gHD.pAtlas, pTile, pEntry->x, pEntry->y);
-   SDL_DestroySurface(pTile);
-   pEntry->state = kHDFile;
-   pEntry->epoch = gHD.dwEpoch;
-   pEntry->w = (Uint16)w;
-   pEntry->h = (Uint16)h;
+   VIDEO_GPU_HDUpload(gHD.pChunkTex, p, (best % HD_CHUNK_SLOTS_X) * HD_CHUNK, (best / HD_CHUNK_SLOTS_X) * HD_CHUNK);
+   gHDMap.rgSlotChunk[best] = i;
+   gHDMap.pSlot[i] = (Sint8)best;
+   gHDMap.rgSlotUse[best] = ++gHDMap.dwUse;
    gHD.dwLoads++;
-   gHDMap.dwHits++;
-   return pEntry;
+   return best;
 }
 
 static VOID
@@ -1465,28 +1528,25 @@ VIDEO_GPU_HDPrepareRLE(
    if (gHDMap.pBase != NULL && pDst == gHDMap.pTarget &&
        lpBitmapRLE >= gHDMap.pBase && lpBitmapRLE < gHDMap.pBase + gHDMap.len)
    {
-      pEntry = VIDEO_GPU_HDFindMapTile(x + gHDMap.vx, y + gHDMap.vy, uiWidth, uiHeight);
-      if (pEntry == NULL)
+      //
+      // 地图地块：记下整块左上角的地图坐标，VIDEO_GPU_HDAddMapTile 按整景图块边界拆成几片、逐像素从整景图块取色。
+      // 整景图透明处用填充地块高清版（大片沙地、水面、雪原有一张可平铺的高清版），按内容找。
+      //
+      if (pRLE[0] == 0x02 && pRLE[1] == 0x00 && pRLE[2] == 0x00 && pRLE[3] == 0x00)
       {
-         //
-         // 这块不在画过的区域里：退回按内容找（大片填充地块——沙地、天空——有一张可平铺的高清版）
-         //
-         if (pRLE[0] == 0x02 && pRLE[1] == 0x00 && pRLE[2] == 0x00 && pRLE[3] == 0x00)
-         {
-            pRLE += 4;
-         }
-         // 指纹混入地图号：同一块填充地块在不同地图里画得不同，按全局指纹存会互相串（2026-12-11 地图 225
-         // 空地上出现别的地图的村庄碎块）。tools/produce_map.py fill_tiles 用同样的混法存
-         pEntry = VIDEO_GPU_HDFind(VIDEO_GPU_HDHash(pRLE, VIDEO_GPU_HDRLELength(pRLE, uiWidth, uiHeight)) ^
-            (0x9E3779B97F4A7C15ULL * (Uint64)(gHDMap.iLoaded + 1)), uiWidth, uiHeight, FALSE);
+         pRLE += 4;
       }
-      if (pEntry != NULL)
-      {
-         gHD.fPending = TRUE;
-         gHD.bPending = 2;
-         gHD.wPendingX = pEntry->x;
-         gHD.wPendingY = pEntry->y;
-      }
+      // 指纹混入地图号：同一块填充地块在不同地图里画得不同，按全局指纹存会互相串（2026-12-11 地图 225
+      // 空地上出现别的地图的村庄碎块）。tools/produce_map.py fill_tiles 用同样的混法存
+      pEntry = VIDEO_GPU_HDFind(VIDEO_GPU_HDHash(pRLE, VIDEO_GPU_HDRLELength(pRLE, uiWidth, uiHeight)) ^
+         (0x9E3779B97F4A7C15ULL * (Uint64)(gHDMap.iLoaded + 1)), uiWidth, uiHeight, FALSE);
+      gHD.fPending = TRUE;
+      gHD.bPending = 2;
+      gHD.fPendingFill = (pEntry != NULL);
+      gHD.wPendingFillX = pEntry != NULL ? pEntry->x : 0;
+      gHD.wPendingFillY = pEntry != NULL ? pEntry->y : 0;
+      gHD.iPendingMX = x + gHDMap.vx;
+      gHD.iPendingMY = y + gHDMap.vy;
       return;
    }
 
@@ -1715,10 +1775,15 @@ VIDEO_GPU_HDMapGChunk(
    }
    if (gHDMap.ppG[i] == NULL)
    {
+      Uint64 *pRetry = &gHDMap.pqwRetry[gHDMap.cols * gHDMap.rows + i];
+      if (SDL_GetTicks() < *pRetry)
+      {
+         return NULL;
+      }
       gHDMap.ppG[i] = VIDEO_GPU_HDLoadChunkFile(PAL_va(0, "%s/map/%04d/g/%d_%d", gHD.szArt, gHDMap.iLoaded, cx, cy), HD_CHUNK);
       if (gHDMap.ppG[i] == NULL)
       {
-         gHDMap.pExistsG[i] = 0;
+         *pRetry = SDL_GetTicks() + HD_RETRY_MS;   // 同 VIDEO_GPU_HDMapChunk：读失败过会儿再试，不永久关掉这块的光影
          return NULL;
       }
       if (gHDMap.ppG[i] != NULL)
@@ -2814,7 +2879,7 @@ VIDEO_GPU_HDDrawBatch(
    {
       SDL_GPUColorTargetInfo        target;
       SDL_GPUBufferBinding          vertices;
-      SDL_GPUTextureSamplerBinding  samplers[4];
+      SDL_GPUTextureSamplerBinding  samplers[5];
       SDL_GPURenderPass            *pPass;
       float                         rgUniform[4];
 
@@ -2834,6 +2899,8 @@ VIDEO_GPU_HDDrawBatch(
       samplers[2].sampler = gGPU.pNearestSampler;
       samplers[3].texture = gGPU.pPaletteTexture;
       samplers[3].sampler = gGPU.pNearestSampler;
+      samplers[4].texture = gHD.pChunkTex;
+      samplers[4].sampler = gGPU.pNearestSampler;
 
       rgUniform[0] = (float)(pTarget->pSurface->w * s);
       rgUniform[1] = (float)(pTarget->pSurface->h * s);
@@ -2844,7 +2911,7 @@ VIDEO_GPU_HDDrawBatch(
       pPass = SDL_BeginGPURenderPass(pCommands, &target, 1, NULL);
       SDL_BindGPUGraphicsPipeline(pPass, gHD.pSpritePipeline);
       SDL_BindGPUVertexBuffers(pPass, 0, &vertices, 1);
-      SDL_BindGPUFragmentSamplers(pPass, 0, samplers, 4);
+      SDL_BindGPUFragmentSamplers(pPass, 0, samplers, 5);
       SDL_DrawGPUPrimitives(pPass, 4, gGPU.nInstances, 0, 0);
       SDL_EndGPURenderPass(pPass);
 
@@ -3288,10 +3355,10 @@ VIDEO_GPU_HDCreateSpritePipeline(
    SDL_GPUGraphicsPipelineCreateInfo info;
    SDL_GPUColorTargetDescription     target;
    SDL_GPUVertexBufferDescription    buffer;
-   SDL_GPUVertexAttribute            attributes[6];
+   SDL_GPUVertexAttribute            attributes[7];
    SDL_GPUGraphicsPipeline          *pPipeline = NULL;
    SDL_GPUShader *pVertexShader = VIDEO_GPU_HD_SHADER(sprite_hd_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-   SDL_GPUShader *pFragmentShader = VIDEO_GPU_HD_SHADER(sprite_hd_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 0);
+   SDL_GPUShader *pFragmentShader = VIDEO_GPU_HD_SHADER(sprite_hd_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 0);
 
    if (pVertexShader != NULL && pFragmentShader != NULL)
    {
@@ -3319,6 +3386,9 @@ VIDEO_GPU_HDCreateSpritePipeline(
       attributes[5].location = 5;
       attributes[5].format = SDL_GPU_VERTEXELEMENTFORMAT_USHORT2;
       attributes[5].offset = offsetof(GPUHDINSTANCE, padX);
+      attributes[6].location = 6;
+      attributes[6].format = SDL_GPU_VERTEXELEMENTFORMAT_USHORT2;
+      attributes[6].offset = offsetof(GPUHDINSTANCE, fillX);
 
       SDL_zero(target);
       target.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -3330,7 +3400,7 @@ VIDEO_GPU_HDCreateSpritePipeline(
       info.vertex_input_state.vertex_buffer_descriptions = &buffer;
       info.vertex_input_state.num_vertex_buffers = 1;
       info.vertex_input_state.vertex_attributes = attributes;
-      info.vertex_input_state.num_vertex_attributes = 6;
+      info.vertex_input_state.num_vertex_attributes = 7;
       info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP;
       info.target_info.color_target_descriptions = &target;
       info.target_info.num_color_targets = 1;
@@ -3396,6 +3466,8 @@ VIDEO_GPU_HDInit(
       VIDEO_GPU_HD_SHADER(present_hd_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 6, 1), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, FALSE);
    gHD.pAtlas = VIDEO_GPU_CreateTexture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER,
       HD_ATLAS_SIZE, HD_ATLAS_SIZE);
+   gHD.pChunkTex = VIDEO_GPU_CreateTexture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER,
+      HD_CHUNK_SLOTS_X * HD_CHUNK, HD_CHUNK_SLOTS_Y * HD_CHUNK);
    gHD.pScratch = VIDEO_GPU_CreateTexture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER, w, h);
    gHD.pIndex = VIDEO_GPU_CreateTexture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
       SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, w, h);
@@ -3413,7 +3485,7 @@ VIDEO_GPU_HDInit(
    gHD.dwEpoch = 1;
 
    if (gHD.pSpritePipeline == NULL || gHD.pEffectPipeline == NULL || gHD.pPresentPipeline == NULL ||
-       gHD.pAtlas == NULL || gHD.pScratch == NULL || gHD.pIndex == NULL || gHD.pScreen == NULL || gHD.pGBuf == NULL ||
+       gHD.pAtlas == NULL || gHD.pChunkTex == NULL || gHD.pScratch == NULL || gHD.pIndex == NULL || gHD.pScreen == NULL || gHD.pGBuf == NULL ||
        gHD.pVertexBuffer == NULL || gHD.pInstances == NULL || gHD.pEntries == NULL)
    {
       UTIL_LogOutput(LOGLEVEL_ERROR, "[HD] resources could not be created (%s); HD layer off\n", SDL_GetError());
