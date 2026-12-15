@@ -90,6 +90,34 @@ def plan(m):
     return regions, len(flat), mask, flat
 
 
+def fill_mask(m, crop=None):
+    """原版里「是填充地块、上层没盖东西」的像素（1 倍布尔；crop=(x0,y0,x1,y1) 地图像素）。tools/align.py black_holes 用。"""
+    _, _, _, flat = plan(m)
+    pl, frames = placements(m)
+    H, W = 128 * 16 + 8, 64 * 32 + 16
+    fill = np.zeros((H, W), bool)
+    cover = np.zeros((H, W), bool)
+    for layer, x, y, h, px, py, idx, key in pl:
+        t = rle_decode(frames[idx])
+        if t is None:
+            continue
+        th, tw = t.shape
+        y0, x0 = max(py, 0), max(px, 0)
+        y1, x1 = min(py + th, H), min(px + tw, W)
+        if y1 <= y0 or x1 <= x0:
+            continue
+        vis = t[y0 - py:y1 - py, x0 - px:x1 - px] >= 0
+        if layer == 0:
+            fill[y0:y1, x0:x1][vis] = key in flat
+        else:
+            cover[y0:y1, x0:x1] |= vis
+    fill &= ~cover
+    if crop is not None:
+        x0, y0, x1, y1 = crop
+        fill = fill[y0:y1, x0:x1]
+    return fill
+
+
 def fill_tiles(m, pack, flat, S=4, CH=512):
     from PIL import Image
     if not flat:

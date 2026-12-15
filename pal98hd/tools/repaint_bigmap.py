@@ -23,7 +23,8 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(__file__))
-from align import align  # noqa: E402
+from align import align, black_holes  # noqa: E402
+from produce_map import fill_mask  # noqa: E402
 from imgapi import DEFAULT_MODEL, edit  # noqa: E402
 from palfmt import read_palettes  # noqa: E402
 from palmap import render  # noqa: E402
@@ -125,7 +126,10 @@ def main():
     base4 = None
     if a.overview:
         # 总图：整个区域一次画（AI 画布 1536x1024），对齐后放大到 S 倍做各块底子
-        cw0, ch0 = 1536, 1024
+        # 画布比例跟着区域走：近方形的整图塞进 1536x1024，两侧各留一大条黑边，AI 会把黑边也画满、整幅重新构图，
+        # 总图整体放大、挪位（2026-12-11 地图 1 放大 4%、偏 50 原版像素，22 张图同病）
+        r0 = W / H
+        cw0, ch0 = (1024, 1024) if 0.8 < r0 < 1.25 else ((1536, 1024) if r0 >= 1.25 else (1024, 1536))
         k0 = min(cw0 / W, ch0 / H)
         bw0, bh0 = int(W * k0), int(H * k0)
         ox0, oy0 = (cw0 - bw0) // 2, (ch0 - bh0) // 2
@@ -142,6 +146,17 @@ def main():
         ovc = np.asarray(ovf.resize((round(cw0 * fx), round(ch0 * fy)), Image.LANCZOS))
         legacy = os.environ.get("REALIGN_LEGACY") == "1"   # 只复算旧方法输出（见 repaint_map.py）
         base4, orep = align(np.repeat(np.repeat(rgb1, S, 0), S, 1), np.asarray(ov), flow=False, full=None)  # 两级大区域不做空处填黑：总图边带一改会经低频锁定、接缝选线扩散到整块（地图 3 实测 19% 像素变）
+        # 总图再按原版布局校正一次（整体仿射 + 平滑局部场，tools/map_rewarp.fit）：align 只做整体仿射，
+        # 总图放大加局部挪位时它对不回来，而后面各块都以总图为底，总图一歪全图跟着歪
+        from map_rewarp import apply_hd, fit
+        import cv2
+        hd1 = cv2.resize(base4, (W, H), interpolation=cv2.INTER_AREA)
+        A_, F_, b_, a1_, a2_, n_ = fit(rgb1, orig[..., 3], hd1)
+        b_ = 99.0 if b_ is None else b_       # map_rewarp.grid_score 匹配不上返回 None（未知，2026-12-12 起）
+        if min(a1_, a2_) < b_ - 0.3:
+            base4 = apply_hd(base4, A_, F_, S)
+        print(f"  总图按原版校正：逐格残差 {b_:.2f} → {min(a1_, a2_):.2f}（{'采用' if min(a1_, a2_) < b_ - 0.3 else '不用'}；"
+              f"缩放 {A_[0,0]:.3f},{A_[1,1]:.3f} 平移 {A_[0,2]:.1f},{A_[1,2]:.1f}）", file=sys.stderr)
         Image.fromarray(base4).save(os.path.join(a.work, "overview_x4.png"))
         print(f"  总图 轮廓误差 {orep['before']:.2f}→{orep['after_affine']:.2f}", file=sys.stderr)
     hd = np.zeros((H * S, W * S, 3), np.float32)
@@ -196,8 +211,8 @@ def main():
                 open(ai_path, "wb").write(edit(buf.getvalue(), prompt, f"{cw}x{ch}", a.model))
             aif = Image.open(ai_path).convert("RGB").resize((cw, ch), Image.LANCZOS)
             ai = aif.crop((ox, oy, ox + bw, oy + bh)).resize((w * S, h * S), Image.LANCZOS)
-            ref = base4[y0 * S:y1 * S, x0 * S:x1 * S] if base4 is not None else \
-                np.repeat(np.repeat(rgb1[y0:y1, x0:x1], S, 0), S, 1)
+            # 各块对齐到原版布局（不是对齐到总图：总图哪怕只偏一点，对齐到它就把偏差带进每一块）
+            ref = np.repeat(np.repeat(rgb1[y0:y1, x0:x1], S, 0), S, 1)
             fx, fy = w * S / bw, h * S / bh
             aic = np.asarray(aif.resize((round(cw * fx), round(ch * fy)), Image.LANCZOS))
             got, arep = align(ref, np.asarray(ai), flow=False, full=None)
@@ -205,7 +220,7 @@ def main():
                 # 低频锁到总图：颜色与明暗取总图、细节取本块——各块在接缝两侧整体色调完全连续
                 import cv2
                 g = got.astype(np.float32)
-                b = ref.astype(np.float32)
+                b = base4[y0 * S:y1 * S, x0 * S:x1 * S].astype(np.float32)
                 got = np.clip(cv2.GaussianBlur(b, (0, 0), 12) + g - cv2.GaussianBlur(g, (0, 0), 12), 0, 255)
 
             # 写回：重叠带里按最小误差切割线分界
@@ -233,6 +248,8 @@ def main():
     Image.fromarray(out).save(old_path)
     mdir = os.path.join(a.pack, "map", f"{a.map:04d}")
     os.makedirs(mdir, exist_ok=True)
+    painted = wsum > 0
+    holes = black_holes(out, rgb1, S, fill_mask(a.map, (rx0, ry0, rx1, ry1)))
     X0, Y0 = rx0 * S, ry0 * S
     X1, Y1 = X0 + W * S, Y0 + H * S
     n = 0
@@ -247,8 +264,12 @@ def main():
             new = out[by0 - Y0:by1 - Y0, bx0 - X0:bx1 - X0]
             own = np.ones(new.shape[:2], bool) if old is None else \
                 (dst[..., :3] == old[by0 - Y0:by1 - Y0, bx0 - X0:bx1 - X0]).all(-1) & (dst[..., 3] == 255)
-            dst[own, :3] = new[own]
-            dst[own, 3] = 255
+            # 只写画过的地方（wsum > 0）；画了但纯黑、原版这里看得见的也不写成不透明（2026-12-14：跳过的块原来整片写成不透明黑）
+            own &= painted[by0 - Y0:by1 - Y0, bx0 - X0:bx1 - X0]
+            hole = holes[by0 - Y0:by1 - Y0, bx0 - X0:bx1 - X0]
+            dst[own & ~hole, :3] = new[own & ~hole]
+            dst[own & ~hole, 3] = 255
+            dst[own & hole, 3] = 0
             Image.fromarray(blk, "RGBA").save(path)
             n += 1
     json.dump(report, open(os.path.join(a.work, "report.json"), "w"), ensure_ascii=False, indent=1)

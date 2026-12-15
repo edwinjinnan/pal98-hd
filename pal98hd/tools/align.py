@@ -28,6 +28,18 @@ def edge_distance(ref_rgb, img_rgb):
     return float(dt[er].mean())
 
 
+def black_holes(hd_rgb, orig_rgb1, S, fill1, dark=14):
+    """重绘输出里「纯黑、但原版这里是有颜色的填充地块」的像素（2026-12-14）：两级画法跳过的块（只有填充地块：水面、平地、雪原、
+    虚空）在画布里是 0；单次画法的提示词让 AI 把屋外画成纯黑，它也会把大片雪原 / 水面画黑。写成不透明就是游戏里一大块黑
+    （仙灵岛外、地图 2 水面）。这些像素写回时要留透明：引擎退回填充地块高清版平铺。
+    只认填充地块：墙外、坑里这类非填充内容被 AI 画成黑是它对画面的取舍，改透明会退回一条条原版像素（2026-12-14 第一版按
+    「原版亮度 > 40」判，地图 142、55、148 墙外多出几百块原版，已撤回）。
+    hd_rgb：高清（S 倍）；orig_rgb1：原版（1 倍，空处为黑）；fill1：原版是填充地块的像素（1 倍布尔，produce_map.fill_mask）。"""
+    seen1 = fill1 & (orig_rgb1.max(-1) > 20)
+    seen = np.repeat(np.repeat(seen1, S, 0), S, 1)[:hd_rgb.shape[0], :hd_rgb.shape[1]]
+    return (hd_rgb.max(-1) < dark) & seen
+
+
 def align(ref_rgb, ai_rgb, flow=True, sigma=6.0, max_flow=24.0, full=None, empty_black=False):
     """ref、ai 同尺寸 RGB（uint8）。返回 (对齐后的 ai, 报告)。
     full=(画布, x0, y0)：ai 是从这张更大的 AI 画布（已缩放到与 ai 同比例）在 (x0, y0) 处裁出来的。给了就在整张画布上做位移，
