@@ -35,6 +35,7 @@ SDL_Window               *gpWindow           = NULL;
 SDL_Renderer      *gpRenderer         = NULL;
 SDL_Texture       *gpTexture          = NULL;
 SDL_Texture       *gpTouchOverlay     = NULL;
+static BOOL        s_fTouchOverlayFull = FALSE;   // 触屏层是右上角菜单钮（铺满整个窗口画），不是老的方向键图
 SDL_Rect           gOverlayRect;
 SDL_Rect           gTextureRect;
 
@@ -570,6 +571,27 @@ VIDEO_Startup(
    {
       VIDEO_ResetCanvas();
    }
+
+   //
+   // 装了高清包却开不起高清（手机图形接口不支持）：提示一次，别让玩家以为包没装好（2026-12-12 网友反馈安卓没有高清、没有画面设置）
+   //
+   if (VIDEO_HD_ArtPresent() && !(gfUseGPU && VIDEO_HD_Available()))
+   {
+      FILE *fp = gConfig.pszSavePath ? UTIL_OpenFileAtPathForMode(gConfig.pszSavePath, "hd_unsupported.txt", "r") : NULL;
+      UTIL_LogOutput(LOGLEVEL_WARNING, "[HD] art pack installed but HD layer is off (GPU %s)\n", gfUseGPU ? "on" : "unavailable");
+      if (fp != NULL)
+      {
+         fclose(fp);
+      }
+      else if (SDL_getenv("SDLPAL_AUTO_SLOT") == NULL)
+      {
+         fp = UTIL_OpenFileForMode("hd_unsupported.txt", "w");
+         if (fp) { fputs("shown\n", fp); fclose(fp); }
+         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "仙剑98高清",
+            "你的手机不支持高清画面需要的图形功能（Vulkan），已自动改用原版画面，游戏可以正常玩，存档不受影响。\n\n"
+            "这条提示只出现一次。", gpWindow);
+      }
+   }
 #endif
 
    if (!gfUseGPU)
@@ -685,6 +707,7 @@ VIDEO_Startup(
          SDL_SetColorKey(overlay, SDL_RLEACCEL, SDL_MapRGB(overlay->format, 255, 0, 255));
 #endif
 #if PAL_HAS_SDL_GPU
+         SDL_Surface *pBtnSw = NULL;
          if (gfUseGPU)
          {
             //
@@ -694,6 +717,18 @@ VIDEO_Startup(
             SDL_Surface *pBtn = VIDEO_MakeTouchMenuButton();
             VIDEO_GPU_SetOverlay(pBtn ? pBtn : overlay, pBtn ? 255 : TOUCHOVERLAY_ALPHAMOD);
             if (pBtn) SDL_DestroySurface(pBtn);
+         }
+         else if ((pBtnSw = VIDEO_MakeTouchMenuButton()) != NULL)
+         {
+            //
+            // 开不起 GPU（手机不支持高清）时同样只画右上角菜单钮：触屏输入一直是原生触屏（PAL_ModernTouch），
+            // 老的方向键 + 四按钮图上的按钮已经不起作用（2026-12-12 网友反馈安卓能走能对话、呼不出菜单）。
+            // 按钮图按窗口比例生成，铺满整个窗口画，位置和触屏判定区一致。
+            //
+            gpTouchOverlay = SDL_CreateTextureFromSurface(gpRenderer, pBtnSw);
+            SDL_SetTextureBlendMode(gpTouchOverlay, SDL_BLENDMODE_BLEND);
+            SDL_DestroySurface(pBtnSw);
+            s_fTouchOverlayFull = TRUE;
          }
          else
 #endif
@@ -914,7 +949,7 @@ VIDEO_RenderCopy(
 	{
 #if SDL_VERSION_ATLEAST(3,0,0)
         SDL_FRect fOverlayRect = { gOverlayRect.x, gOverlayRect.y, gOverlayRect.w, gOverlayRect.h };
-        SDL_RenderTexture(gpRenderer, gpTouchOverlay, NULL, &fOverlayRect);
+        SDL_RenderTexture(gpRenderer, gpTouchOverlay, NULL, s_fTouchOverlayFull ? NULL : &fOverlayRect);
 #else
 		SDL_RenderCopy(gpRenderer, gpTouchOverlay, NULL, &gOverlayRect);
 #endif
@@ -940,6 +975,14 @@ VIDEO_ShowFrame(
 }
 #endif
 
+BOOL
+VIDEO_IsShaking(
+   VOID
+)
+{
+   return g_wShakeTime != 0;
+}
+
 VOID
 VIDEO_UpdateScreen(
    const SDL_Rect  *lpRect
@@ -964,6 +1007,9 @@ VIDEO_UpdateScreen(
    short           screenRealHeight = gpScreenReal->h;
    short           screenRealY = 0;
    BOOL            fHDShake = FALSE;
+
+   extern BOOL g_fInterpActive, g_fInterpInternal;
+   if (!g_fInterpInternal) g_fInterpActive = FALSE;   // 别处画了东西上屏（对话框、菜单、战斗……）：停止地图插帧
 
    lpRect = VIDEO_OriginRect(gpScreen, lpRect, &originRect);   // 安全区坐标 -> 画布坐标
 
@@ -1698,6 +1744,7 @@ VIDEO_PumpShake(
 {
 #if PAL_HAS_SDL_GPU && SDL_VERSION_ATLEAST(2,0,0)
    static Uint64 s_qwLast = 0;
+   static int    s_iCost = 0;
    Uint64        now;
 
    if (!gfUseGPU || g_bRenderPaused) return;
@@ -1705,8 +1752,14 @@ VIDEO_PumpShake(
    if (!VIDEO_HD_ShakeActive() && !(VIDEO_HD_CapturePending() && SDL_GetTicks() - s_qwVideoFrame > 500)) return;
    now = SDL_GetTicks();
    if (now - s_qwLast < 16) return;
+   //
+   // 游戏正在等下一帧：补一帧要花的时间会拖过那一帧就不补。补帧只为特效顺滑，不能拖慢动画——
+   // 手机上每次出帧要等屏幕刷新，原来每帧都拖一点，大招放完画面比音效慢约 1 秒（2026-12-12 玩家反馈）。
+   //
+   if (g_dwWaitUntil != 0 && SDL_TICKS_PASSED((DWORD)now + s_iCost, g_dwWaitUntil)) return;
    s_qwLast = now;
    VIDEO_ShowFrame();
+   s_iCost = (s_iCost * 3 + (int)(SDL_GetTicks() - now) + 3) / 4;   // 最近几次补帧的平均耗时（毫秒）
 #endif
 }
 

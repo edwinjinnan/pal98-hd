@@ -111,14 +111,85 @@ EXTERN_C_LINKAGE const char *UTIL_HDArtPath(void)
 
 #include <android/imagedecoder.h>
 
+#include <avif/avif.h>
+#include <sys/stat.h>
+
+static SDL_Surface *
+UTIL_LoadAVIF(
+   const char *path
+)
+/*++
+  AVIF 用 App 自带的 libavif + dav1d 解（2026-12-13）：地图整景图块是 AV1 High profile（YUV444），
+  系统 AImageDecoder 在 Android 14 前不保证支持 AVIF、之后也只保证 baseline，很多手机解不了 → 地图退回原版。
+  返回 RGBA32（非预乘）；失败返回 NULL。可多线程同时调用（每次独立的解码器，单线程解）。
+--*/
+{
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size <= 0) { close(fd); return NULL; }
+    size_t len = (size_t)st.st_size, got = 0;
+    uint8_t *buf = (uint8_t *)malloc(len);
+    while (buf != NULL && got < len)
+    {
+        ssize_t n = read(fd, buf + got, len - got);
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    close(fd);
+    if (buf == NULL || got != len) { free(buf); return NULL; }
+
+    SDL_Surface *s = NULL;
+    avifDecoder *dec = avifDecoderCreate();
+    if (dec != NULL)
+    {
+        dec->maxThreads = 1;
+        dec->ignoreExif = AVIF_TRUE;
+        dec->ignoreXMP = AVIF_TRUE;
+        avifResult r = avifDecoderSetIOMemory(dec, buf, len);
+        if (r == AVIF_RESULT_OK) r = avifDecoderParse(dec);
+        if (r == AVIF_RESULT_OK) r = avifDecoderNextImage(dec);
+        if (r == AVIF_RESULT_OK)
+        {
+            avifRGBImage rgb;
+            avifRGBImageSetDefaults(&rgb, dec->image);
+            rgb.format = AVIF_RGB_FORMAT_RGBA;
+            rgb.depth = 8;
+            s = SDL_CreateSurface((int)dec->image->width, (int)dec->image->height, SDL_PIXELFORMAT_RGBA32);
+            if (s != NULL)
+            {
+                rgb.pixels = (uint8_t *)s->pixels;
+                rgb.rowBytes = (uint32_t)s->pitch;
+                r = avifImageYUVToRGB(dec->image, &rgb);
+                if (r != AVIF_RESULT_OK) { SDL_DestroySurface(s); s = NULL; }
+            }
+        }
+        if (s == NULL)
+        {
+            static int s_nLogged = 0;
+            if (s_nLogged++ < 5) UTIL_LogOutput(LOGLEVEL_WARNING, "[HD] AVIF decode failed (%s): %s\n", avifResultToString(r), path);
+        }
+        avifDecoderDestroy(dec);
+    }
+    free(buf);
+    return s;
+}
+
 EXTERN_C_LINKAGE SDL_Surface *
 UTIL_PlatformLoadImage(
    const char *path
 )
 /*++
-  用系统 AImageDecoder 解码（WebP / AVIF / JPEG / PNG），返回 RGBA32（非预乘）。失败返回 NULL。
+  解码 WebP / JPEG / PNG 用系统 AImageDecoder；AVIF 用自带 libavif（见 UTIL_LoadAVIF），它失败了再试系统的。
+  返回 RGBA32（非预乘）。失败返回 NULL。
 --*/
 {
+    size_t n = strlen(path);
+    if (n > 5 && strcmp(path + n - 5, ".avif") == 0)
+    {
+        SDL_Surface *s = UTIL_LoadAVIF(path);
+        if (s != NULL) return s;
+    }
     int fd = open(path, O_RDONLY);
     if (fd < 0) return NULL;
     AImageDecoder *dec = NULL;

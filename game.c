@@ -79,7 +79,7 @@ PAL_GameMain(
       //
       // Set the time of the next frame.
       //
-      dwTime = SDL_GetTicks() + FRAME_TIME;
+      dwTime = UTIL_NextFrameTime(dwTime, FRAME_TIME);
 
       //
       // Run the main frame routine.

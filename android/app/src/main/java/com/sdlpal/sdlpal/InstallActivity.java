@@ -2,7 +2,7 @@ package com.sdlpal.sdlpal;
 
 // 高清重制：首次启动转换（对应 iOS 的 PALInstaller.inc）。
 // 资源包 <资源根>/hd2d_pack/（tools/build_release.py 生成，manifest.json 带文件清单），就地转换：
-//   map/**/x_y.avif → 同目录 x_y.jpg（系统解码，JPEG q85）
+//   map/**/x_y.avif 原样（2026-12-12 起不转 JPEG：引擎用到时解码 + 后台预解码）
 //   **/frames.mp4   → 同目录 0000.jpg …（MediaMetadataRetriever 逐段取帧；少了用最后一帧补齐）
 //   其余（WebP 精灵 / 法线、界面、字形……）原样，引擎直接读
 // 完成写 hd2d_pack/.installed（内容 = manifest 版本号）。中断后重进只补缺的（每个输出先写 .tmp 再改名）。
@@ -123,6 +123,8 @@ public class InstallActivity extends Activity {
         lp2.setMargins(0, 0, 0, 130);
         layout.addView(label, lp2);
         setContentView(layout);
+        // 导入、转换期间别锁屏（2026-12-12 网友反馈导入好几个小时：锁屏后系统把后台的转换冻住；iOS 一直有 idleTimerDisabled）
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         WindowInsetsController c = getWindow().getInsetsController();
         if (c != null) {
             c.hide(WindowInsets.Type.systemBars());
@@ -274,9 +276,11 @@ public class InstallActivity extends Activity {
         final JSONObject man = manifest(root);
         final AtomicInteger failed = new AtomicInteger();
         try {
-            final JSONArray images = man.getJSONArray("images"), videos = man.getJSONArray("video_files");
+            // 地图块（manifest images，AVIF）不再转 JPEG：引擎用到时直接解码、后台预解码（video_gpu_hd.inc HDPrefetch）。
+            // 原来装机要把 3.7 万块全部软件解码再编码，低端机好几个小时（2026-12-12 网友反馈）。只剩过场视频拆帧。
+            final JSONArray videos = man.getJSONArray("video_files");
             final JSONObject counts = man.getJSONObject("videos");
-            long total = images.length();
+            long total = 0;
             for (int i = 0; i < videos.length(); i++)
                 total += counts.getInt(new File(videos.getString(i)).getParent());
             final long all = total;
@@ -293,8 +297,6 @@ public class InstallActivity extends Activity {
                     });
                 }
             };
-            int cpus = Math.max(2, Runtime.getRuntime().availableProcessors());
-            ExecutorService pool = Executors.newFixedThreadPool(cpus);
             // 过场视频：每段一个任务（同时最多 2 段在解）
             ExecutorService vpool = Executors.newFixedThreadPool(2);
             for (int i = 0; i < videos.length(); i++) {
@@ -310,19 +312,7 @@ public class InstallActivity extends Activity {
                     }
                 });
             }
-            for (int i = 0; i < images.length(); i++) {
-                final String r = images.getString(i);
-                pool.execute(() -> {
-                    File src = new File(pack, r);
-                    String n = src.getName();
-                    File dst = new File(src.getParentFile(), n.substring(0, n.lastIndexOf('.')) + ".jpg");
-                    if (!dst.exists() && !convertImage(src, dst)) failed.incrementAndGet();
-                    tick.run();
-                });
-            }
-            pool.shutdown();
             vpool.shutdown();
-            pool.awaitTermination(1, TimeUnit.DAYS);
             vpool.awaitTermination(1, TimeUnit.DAYS);
         } catch (Exception e) {
             Log.e(TAG, "install", e);
@@ -357,17 +347,6 @@ public class InstallActivity extends Activity {
             return false;
         }
         return tmp.renameTo(dst);
-    }
-
-    private static boolean convertImage(File src, File dst) {
-        Bitmap b = BitmapFactory.decodeFile(src.getPath());
-        if (b == null) {
-            Log.w(TAG, "decode failed: " + src);
-            return false;
-        }
-        boolean ok = writeJPEG(b, dst);
-        b.recycle();
-        return ok;
     }
 
     private static int convertVideo(File src, File dir, int expect, Runnable tick) {

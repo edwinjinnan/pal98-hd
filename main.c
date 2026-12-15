@@ -548,6 +548,20 @@ main(
    //
    // If user requests a file-based log, then add it after the system-specific one.
    //
+#ifdef PAL_DEFAULT_LOGFILE
+   //
+   // 手机上默认写日志（2026-12-12）：玩家反馈「没有高清」之类的问题时，没有日志就看不出原因。
+   // 只记警告以上，每次启动清空，不会越写越大。
+   //
+   if (gConfig.pszLogFile == NULL || strcmp(gConfig.pszLogFile, PAL_DEFAULT_LOGFILE) == 0)
+   {
+      FILE *fp;
+      if (gConfig.pszLogFile == NULL) gConfig.pszLogFile = strdup(PAL_DEFAULT_LOGFILE);
+      fp = UTIL_OpenFileForMode(gConfig.pszLogFile, "w");
+      if (fp) fclose(fp);
+      if (gConfig.iLogLevel > LOGLEVEL_WARNING) gConfig.iLogLevel = LOGLEVEL_WARNING;
+   }
+#endif
    if (gConfig.pszLogFile)
 	   UTIL_LogAddOutputCallback(UTIL_LogToFile, gConfig.iLogLevel);
 

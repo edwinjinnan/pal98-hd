@@ -29,6 +29,7 @@
 # define PAL_SAVE_PREFIX       UTIL_ConfigPath()   // 高清重制：存档、配置放 <外部私有目录>/save/，游戏文件目录可以只读
 # define PAL_CONFIG_PREFIX     UTIL_ConfigPath()
 # define PAL_HD_ART_PREFIX     UTIL_HDArtPath()    // 首次启动转换好的美术包（<资源根>/hd2d_pack），没装好是空串
+# define PAL_DEFAULT_LOGFILE   "sdlpal.log"         // 默认写日志（存档目录 save/sdlpal.log，每次启动清空）：网友反馈问题时可以发过来
 # define PAL_HAS_PLATFORM_IMAGE 1                  // WebP 走系统 AImageDecoder（android_jni.cpp）
 #ifdef __cplusplus
 extern "C"

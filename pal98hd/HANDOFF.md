@@ -557,3 +557,55 @@ tools/run.sh out/x SDLPAL_HD_SCALE=4 SDLPAL_HD_ART=$PWD/pack/hd SDLPAL_AUTO_SLOT
 - 验证（Mac，存档 1，同一场战斗 200 号队伍）：全开 → 每个敌人挨一下就倒（608/610、496/500、609/610 后被清零），战斗胜利；全关 → 战斗失败（体力 0/150）。
   经验：不开三倍 235，开 705。穿墙：开着穿过客栈墙走出去，关着停在墙边。加钱 500→50500；百宝囊 10 种各 ×20；仙术从只有气疗术变成 10 招；全员回满 0/150→150/150；菜单里打开「怪物不追」后 cheats.txt 写入 nochase=1。
   没测：怪物不追在有巡逻怪的地图上的实际效果（逻辑与驱魔香同一条判断）；手机真机。
+
+## 2026-12-12 地图 60 帧插帧 + 开特效大招音画不同步
+- 地图插帧（b54bd13）：逻辑仍每秒 10 帧（每帧跳 16×8 像素），scene.c PAL_ShowScene 代替「PAL_MakeScene + VIDEO_UpdateScreen」，
+  上屏上一帧的位置，之后等待里（PAL_DelayUntil / UTIL_Delay 调 PAL_InterpTick）按时间补画镜头、队员、NPC 的中间位置，约 60 帧；
+  显示比逻辑晚一帧（100ms）。补画时临时改坐标、画完还原；等待结束 PAL_InterpSettle 把画布画回真实状态。
+  不插：别处上屏（对话框、菜单、战斗，VIDEO_UpdateScreen 清 g_fInterpActive）、切场景、一帧位移 >48 像素、水波、震屏、补帧会拖过下一帧时。
+  调用处：play.c 主循环、script.c 队伍走路两处、镜头平移、等帧。SDLPAL_INTERP=0 关掉（对比测试）。
+  验证（Mac）：按住方向走，每 16–17ms 一帧、每帧挪 2–3 像素（关时每 100ms 跳 16）；开场到战斗 7 张截图开/关逐像素一致。
+  没做：战斗插帧——原版出招是瞬移 + 手绘逐帧，补位置会把瞬移变成滑行；战斗高清特效本来就由 VIDEO_PumpShake 按 60 帧出。
+  已知：1 倍坐标取整，每帧 2、3 像素交替（4 倍高清下 8/12 像素）。
+- 大招音画（5f2fbf8）：玩家反馈开特效时大招过程中音效比画面慢约 1 秒，关特效同步。
+  根因：特效进行中 VIDEO_PumpShake 在等待里补出画面，手机上每次出帧要等屏幕刷新，常超过下一帧时刻；
+  原来下一帧时刻 = 「现在 + 间隔」，超时每帧累加，几十帧后画面比实时播放的音效慢。
+  修：util.c UTIL_NextFrameTime（按上一帧预定时刻排，稍落后追回，落后 >0.25 秒重新计时），战斗 / 法术 / 召唤 / 淡入 / 地图主循环 / 脚本走路都用它；
+  PumpShake 在游戏等帧（g_dwWaitUntil，PAL_DelayUntil 设置）且补一帧会拖过它时不补。
+  坑：Mac 上测技能动效要用 pack/hd2d（pack/hd 没有 fx/skills.txt，动效根本不触发，复现不出）。
+  验证（Mac，在 PumpShake 每次出帧前人为加 16ms 模拟手机）：风神 召唤开始→特效结束 改前 4745ms → 改后 3899ms，关特效 3897ms；
+  雷神 2067 / 关特效 2053；雪妖 3444 / 3430；出帧加 30ms 风神 3910。没在真机上测。
+
+## 2026-12-12 安卓部分机型没有高清、没有「画面设置」（07f5b75）
+- 推断原因（没拿到出问题的手机和日志）：SDL GPU 默认要求 4 个 Vulkan 可选功能（clip distance、depth clamp、间接绘制首实例、各向异性），
+  SDL 文档写明部分较老安卓机缺；缺一项就建不出设备，游戏退回原版画面，高清层与「画面设置」都不出现，且之前没有任何提示。
+- 修：video_gpu.c 改 SDL_CreateGPUDeviceWithProperties 关掉这四项（我们都不用）；三处管线 enable_depth_clip=true（不开 depth clamp 的前提）。
+  video.c：装了高清包却开不起高清 → 日志 + 弹窗提示一次（存档目录 hd_unsupported.txt）。安卓 pal_config.h 定义 PAL_DEFAULT_LOGFILE，
+  main.c 默认写 save/sdlpal.log（警告以上、每次启动清空）。完全不支持 Vulkan 的手机仍然只能原版画面（SDL GPU 在安卓没有 GLES 后端）。
+- 验证：Mac 高清照常（20–63 秒截图与改前一致；10 秒那张对话打字进度每次跑都不同，改前代码自己跑也不一致）；
+  Mac 关 GPU：日志有记录、弹窗出现、第二次启动不再弹；安卓模拟器（pal98hd）Vulkan 建设备成功、6160 张高清图、片头高清、日志写出。
+- 玩家日志位置：Android/data/com.jhz.pal98hd/files/save/sdlpal.log。
+
+## 2026-12-12 安卓呼不出菜单、图标和 iOS 不一样
+- 菜单：SDL3 下触屏一律走 PAL_ModernTouch（菜单 = 右上角菜单钮，窗口右 10%、上 16%）。GPU 开不起来（不支持高清的手机）时
+  video.c 原来画老的方向键 + 四按钮图，上面的按钮早就不起作用，右上角菜单钮又没画 → 能走能对话、找不到菜单。
+  改：非 GPU 也用 VIDEO_MakeTouchMenuButton 生成的菜单钮，整窗口画（s_fTouchOverlayFull）。安卓模拟器关 GPU 实测点开菜单。
+- 图标：安卓一直是上游 2019 年的「仙」字图标。改用 iOS 的 icon-1024.png：drawable-anydpi-v26/ic_launcher.xml 自适应图标
+  （drawable-nodpi 前景 = 整图缩到 72dp 居中、背景 = 整图模糊铺满 108dp），各密度 ic_launcher.png 也换了。名字 Pal → 仙剑98高清。
+
+## 2026-12-12 安卓首次启动几小时 → 一分钟内
+- 原因：InstallActivity 装机时把 37290 块 512×512 AVIF（YUV444，手机硬件解不了，全软件）地图块逐块解码再编码成 JPEG；
+  且安卓转换界面没保持亮屏（iOS 有 idleTimerDisabled），锁屏后后台转换被系统冻住。模拟器（Mac CPU）都要 4 分 42 秒。
+- 修：InstallActivity 只拆过场视频帧、加 FLAG_KEEP_SCREEN_ON；引擎直接读 .avif（PAL_HAS_PLATFORM_IMAGE 平台，AImageDecoder），
+  video_gpu_hd.inc gHDPF：3 个后台线程按视口外扩 1 圈预解码，主线程取块时解好就拿 / 正在解就等 / 否则自己解，换地图按代数丢弃。
+  iOS 仍装机转 JPEG（iPhone 17 Pro Max 1 分 38 秒），引擎先找 .jpg，不受影响。已转好 JPEG 的安卓老用户也照常用 JPEG。
+- 验证：模拟器全新导入 5.6 秒 + 视频拆帧 23.6 秒；两张地图 40 次取块 35 次命中预解码，主线程自己解 5 次都在进图时（平均 34ms）。
+  没测：低端真机进图时的等待（按模拟器速度估 5–10 倍，约零点几到一秒多）；大户外地图长距离奔跑。
+
+## 2026-12-13 安卓地图不是高清（只有人物、界面高清）→ 自带 AVIF 解码器（d84f848）
+- 原因：地图整景图块是 AV1 High profile（YUV444）AVIF。安卓官方：AVIF 解码 Android 14 起才强制，且只保证 baseline（4:2:0）；
+  很多手机系统 AImageDecoder 解不了 → 块读失败、退回原版地块。人物 / 界面是 WebP，系统都能解。以前装机转 JPEG 时这类手机转换失败、整个高清关掉。
+- 修：android/app/src/main/cpp/avif/ 预编译 dav1d 1.5.3（只 8 位、带 NEON）+ libavif 1.4.2 静态库（build.sh 可重建，许可证随附），
+  Android.mk 链接；android_jni.cpp UTIL_LoadAVIF：.avif 先用自带解码（单线程，可被预解码线程并发调用），失败再试系统，失败写日志前 5 次。
+- 验证：模拟器只有 AVIF 地图块，新游戏走到客栈：57 块全部解成功、0 失败，平均 3.4ms（系统解码约 34ms）、最多 7.8ms，地图高清。
+  没测：没有系统 AVIF 的真机（Android 12/13）——自带解码先走，不依赖系统，按理一致。libmain.so +0.65MB。

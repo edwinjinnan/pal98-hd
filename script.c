@@ -139,7 +139,7 @@ PAL_PartyWalkTo(
    {
       PAL_DelayUntil(t);
 
-      t = SDL_GetTicks() + FRAME_TIME;
+      t = UTIL_NextFrameTime(t, FRAME_TIME);
 
       //
       // Store trail
@@ -189,8 +189,7 @@ PAL_PartyWalkTo(
 
       PAL_UpdatePartyGestures(TRUE);
       PAL_GameUpdate(FALSE);
-      PAL_MakeScene();
-      VIDEO_UpdateScreen(NULL);
+      PAL_ShowScene();
 
       xOffset = x * 32 + h * 16 - PAL_X(gpGlobals->viewport) - PAL_X(gpGlobals->partyoffset);
       yOffset = y * 16 + h * 8 - PAL_Y(gpGlobals->viewport) - PAL_Y(gpGlobals->partyoffset);
@@ -247,7 +246,7 @@ PAL_PartyRideEventObject(
    {
       PAL_DelayUntil(t);
 
-      t = SDL_GetTicks() + FRAME_TIME;
+      t = UTIL_NextFrameTime(t, FRAME_TIME);
 
       if (yOffset < 0)
       {
@@ -298,8 +297,7 @@ PAL_PartyRideEventObject(
       p->y += dy;
 
       PAL_GameUpdate(FALSE);
-      PAL_MakeScene();
-      VIDEO_UpdateScreen(NULL);
+      PAL_ShowScene();
 
       xOffset = x * 32 + h * 16 - PAL_X(gpGlobals->viewport) - PAL_X(gpGlobals->partyoffset);
       yOffset = y * 16 + h * 8 - PAL_Y(gpGlobals->viewport) - PAL_Y(gpGlobals->partyoffset);
@@ -2367,14 +2365,13 @@ PAL_InterpretInstruction(
                PAL_GameUpdate(FALSE);
             }
 
-            PAL_MakeScene();
-            VIDEO_UpdateScreen(NULL);
+            PAL_ShowScene();
 
             //
             // Delay for one frame
             //
 			PAL_DelayUntil(time);
-            time = SDL_GetTicks() + FRAME_TIME;
+            time = UTIL_NextFrameTime(time, FRAME_TIME);
          } while (++i < (SHORT)(pScript->rgwOperand[2]));
       }
       break;
@@ -3358,7 +3355,7 @@ PAL_RunTriggerScript(
             {
                PAL_DelayUntil(time);
 
-               time = SDL_GetTicks() + FRAME_TIME;
+               time = UTIL_NextFrameTime(time, FRAME_TIME);
 
                if (pScript->rgwOperand[2])
                {
@@ -3366,8 +3363,7 @@ PAL_RunTriggerScript(
                }
 
                PAL_GameUpdate(pScript->rgwOperand[1] ? TRUE : FALSE);
-               PAL_MakeScene();
-               VIDEO_UpdateScreen(NULL);
+               PAL_ShowScene();
             }
          }
          wScriptEntry++;

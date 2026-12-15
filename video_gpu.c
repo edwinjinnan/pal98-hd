@@ -3327,6 +3327,7 @@ VIDEO_GPU_CreatePipeline(
       }
 
       SDL_zero(info);
+      info.rasterizer_state.enable_depth_clip = true;   // 设备没开 depth clamp 功能时必须为真（没有深度缓冲，对画面无影响）
       info.vertex_shader = pVertexShader;
       info.fragment_shader = pFragmentShader;
       info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
@@ -3383,6 +3384,7 @@ VIDEO_GPU_CreateSpritePipeline(
       target.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
 
       SDL_zero(info);
+      info.rasterizer_state.enable_depth_clip = true;   // 设备没开 depth clamp 功能时必须为真（没有深度缓冲，对画面无影响）
       info.vertex_shader = pVertexShader;
       info.fragment_shader = pFragmentShader;
       info.vertex_input_state.vertex_buffer_descriptions = &buffer;
@@ -3451,7 +3453,24 @@ VIDEO_GPU_Init(
    const bool fDebug = false;
 #endif
 
-   gGPU.pDevice = SDL_CreateGPUDevice(SHADER_FORMATS, fDebug, NULL);
+   //
+   // 用不到的 Vulkan 可选功能不要求（2026-12-12 网友反馈部分安卓机没有高清、没有「画面设置」：
+   // SDL 默认要求 clip distance / depth clamp / 间接绘制首实例 / 各向异性，缺一项就建不出设备，整个退回原版画面）。
+   // 我们不用裁剪距离、间接绘制、各向异性过滤；depth clamp 不用的前提是管线都开 enable_depth_clip（见 VIDEO_GPU_CreatePipeline 等）。
+   //
+   {
+      SDL_PropertiesID props = SDL_CreateProperties();
+      SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, fDebug);
+      SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, (SHADER_FORMATS & SDL_GPU_SHADERFORMAT_SPIRV) != 0);
+      SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL_BOOLEAN, (SHADER_FORMATS & SDL_GPU_SHADERFORMAT_DXIL) != 0);
+      SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, (SHADER_FORMATS & SDL_GPU_SHADERFORMAT_MSL) != 0);
+      SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false);
+      SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN, false);
+      SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN, false);
+      SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN, false);
+      gGPU.pDevice = SDL_CreateGPUDeviceWithProperties(props);
+      SDL_DestroyProperties(props);
+   }
    if (gGPU.pDevice == NULL)
    {
       UTIL_LogOutput(LOGLEVEL_WARNING, "SDL_GPU is not available: %s\n", SDL_GetError());

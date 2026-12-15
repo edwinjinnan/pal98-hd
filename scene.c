@@ -541,6 +541,262 @@ PAL_MakeScene(
    }
 }
 
+//
+// 地图 60 帧插帧（2026-12-12）。
+// 游戏逻辑仍是每秒 10 帧：每帧人物、镜头一步跳 16 x 8 像素，看着一顿一顿。这里不改逻辑和脚本节奏，
+// 只在两帧之间的等待里按时间补画中间位置：显示比逻辑晚一帧，从上一帧的位置平滑走到这一帧的位置。
+// 只有「画完场景就上屏、接着等下一帧」的地方（PAL_ShowScene 的调用处）参与；其间别处画了东西上屏
+// （对话框、菜单、战斗）就立刻停（video.c VIDEO_UpdateScreen 清 g_fInterpActive）。
+// 补画时临时把镜头、队员、事件对象的坐标改成插值，画完上屏再还原，游戏状态不受影响。
+//
+#define INTERP_MAX_EVENTS   1024
+#define INTERP_MAX_STEP     48       // 一帧位移超过这么多原版像素算瞬移（切镜头、传送），不插值
+#define INTERP_TICK_MS      16       // 补画间隔（约 60 帧）
+
+typedef struct tagINTERPSTATE
+{
+   BOOL   fValid;
+   WORD   wScene;
+   int    iMap;
+   int    vx, vy;
+   int    nParty;
+   int    px[MAX_PLAYABLE_PLAYER_ROLES], py[MAX_PLAYABLE_PLAYER_ROLES];
+   int    iEvtFirst, nEvt;
+   int    ex[INTERP_MAX_EVENTS], ey[INTERP_MAX_EVENTS];
+} INTERPSTATE;
+
+BOOL               g_fInterpActive = FALSE;     // 正在两帧之间补画
+BOOL               g_fInterpInternal = FALSE;   // 补画自己的上屏（VIDEO_UpdateScreen 不当作「别处画了东西」）
+static INTERPSTATE s_interpPrev, s_interpCur, s_interpSave;
+static Uint64      s_qwInterpShow, s_qwInterpPrevShow, s_qwInterpTick;
+static int         s_iInterpSpan;               // 上一帧到这一帧的间隔（毫秒），补画按它走完一步
+static int         s_iInterpCost = 0;           // 补一帧的平均耗时（毫秒）
+static BOOL        s_fInterpDirty = FALSE;      // 画布上是补画的画面（不是真实状态）
+static int         s_iInterpEnabled = -1;       // -1 未读设置；SDLPAL_INTERP=0 关掉（对比测试用）
+
+static BOOL
+PAL_InterpEnabled(
+   VOID
+)
+{
+   if (s_iInterpEnabled < 0)
+   {
+      const char *e = SDL_getenv("SDLPAL_INTERP");
+      s_iInterpEnabled = (e != NULL && e[0] == '0') ? 0 : 1;
+   }
+   return s_iInterpEnabled;
+}
+
+static VOID
+PAL_InterpCapture(
+   INTERPSTATE *p
+)
+{
+   int i;
+
+   p->fValid = FALSE;
+   p->nParty = p->nEvt = 0;
+   if (gpGlobals->wNumScene == 0 || gpGlobals->wNumScene >= MAX_SCENES) return;
+   p->wScene = gpGlobals->wNumScene;
+   p->iMap = (PAL_GetCurrentMap() != NULL) ? PAL_GetCurrentMap()->iMapNum : -1;
+   p->vx = PAL_X(gpGlobals->viewport);
+   p->vy = PAL_Y(gpGlobals->viewport);
+   p->nParty = SDL_min((int)gpGlobals->wMaxPartyMemberIndex + gpGlobals->nFollower + 1, MAX_PLAYABLE_PLAYER_ROLES);
+   for (i = 0; i < p->nParty; i++)
+   {
+      p->px[i] = gpGlobals->rgParty[i].x;
+      p->py[i] = gpGlobals->rgParty[i].y;
+   }
+   p->iEvtFirst = gpGlobals->g.rgScene[gpGlobals->wNumScene - 1].wEventObjectIndex;
+   p->nEvt = gpGlobals->g.rgScene[gpGlobals->wNumScene].wEventObjectIndex - p->iEvtFirst;
+   p->fValid = (p->nEvt >= 0 && p->nEvt <= INTERP_MAX_EVENTS);
+   if (!p->fValid)
+   {
+      p->nEvt = 0;
+   }
+   for (i = 0; i < p->nEvt; i++)
+   {
+      p->ex[i] = gpGlobals->g.lprgEventObject[p->iEvtFirst + i].x;
+      p->ey[i] = gpGlobals->g.lprgEventObject[p->iEvtFirst + i].y;
+   }
+}
+
+static VOID
+PAL_InterpApply(
+   const INTERPSTATE *p
+)
+{
+   int i;
+
+   gpGlobals->viewport = PAL_XY(p->vx, p->vy);
+   for (i = 0; i < p->nParty; i++)
+   {
+      gpGlobals->rgParty[i].x = (SHORT)p->px[i];
+      gpGlobals->rgParty[i].y = (SHORT)p->py[i];
+   }
+   for (i = 0; i < p->nEvt; i++)
+   {
+      gpGlobals->g.lprgEventObject[p->iEvtFirst + i].x = (WORD)p->ex[i];
+      gpGlobals->g.lprgEventObject[p->iEvtFirst + i].y = (WORD)p->ey[i];
+   }
+}
+
+static int
+PAL_InterpLerp(
+   int a,
+   int b,
+   int num,
+   int den
+)
+{
+   if (abs(b - a) > INTERP_MAX_STEP) return b;
+   return a + ((b - a) * num + (b > a ? den / 2 : -den / 2)) / den;
+}
+
+static VOID
+PAL_InterpRender(
+   int num,
+   int den
+)
+/*++
+  按 prev→cur 的 num/den 处补画一帧上屏，画完把游戏状态还原（画布留着补画的画面，s_fInterpDirty）。
+--*/
+{
+   static INTERPSTATE  mid;
+   int                 i;
+
+   PAL_InterpCapture(&s_interpSave);
+   mid = s_interpCur;
+   mid.vx = PAL_InterpLerp(s_interpPrev.vx, s_interpCur.vx, num, den);
+   mid.vy = PAL_InterpLerp(s_interpPrev.vy, s_interpCur.vy, num, den);
+   for (i = 0; i < mid.nParty && i < s_interpPrev.nParty; i++)
+   {
+      mid.px[i] = PAL_InterpLerp(s_interpPrev.px[i], s_interpCur.px[i], num, den);
+      mid.py[i] = PAL_InterpLerp(s_interpPrev.py[i], s_interpCur.py[i], num, den);
+   }
+   for (i = 0; i < mid.nEvt; i++)
+   {
+      mid.ex[i] = PAL_InterpLerp(s_interpPrev.ex[i], s_interpCur.ex[i], num, den);
+      mid.ey[i] = PAL_InterpLerp(s_interpPrev.ey[i], s_interpCur.ey[i], num, den);
+   }
+
+   PAL_InterpApply(&mid);
+   PAL_MakeScene();
+   g_fInterpInternal = TRUE;
+   VIDEO_UpdateScreen(NULL);
+   g_fInterpInternal = FALSE;
+   PAL_InterpApply(&s_interpSave);
+   s_fInterpDirty = TRUE;
+}
+
+VOID
+PAL_ShowScene(
+   VOID
+)
+/*++
+  画当前场景并上屏（代替「PAL_MakeScene(); VIDEO_UpdateScreen(NULL);」，之后调用方照旧等一帧）。
+  能插帧时上屏的是上一帧的位置，接下来的等待里（PAL_InterpTick）平滑走到这一帧。
+--*/
+{
+   BOOL  fFade = gpGlobals->fNeedToFadeIn;
+   BOOL  fCan, fMoved = FALSE;
+   Uint64 now;
+   int   i;
+
+   PAL_MakeScene();
+   now = SDL_GetTicks();
+
+   s_interpPrev = s_interpCur;
+   PAL_InterpCapture(&s_interpCur);
+   s_qwInterpPrevShow = s_qwInterpShow;
+   s_qwInterpShow = now;
+   s_iInterpSpan = (int)(s_qwInterpShow - s_qwInterpPrevShow);
+
+   fCan = PAL_InterpEnabled() && !fFade && s_interpPrev.fValid && s_interpCur.fValid &&
+      s_interpPrev.wScene == s_interpCur.wScene && s_interpPrev.iMap == s_interpCur.iMap &&
+      s_interpPrev.iEvtFirst == s_interpCur.iEvtFirst && s_interpPrev.nEvt == s_interpCur.nEvt &&
+      s_iInterpSpan >= 30 && s_iInterpSpan <= 250 &&
+      gpGlobals->wScreenWave == 0 && gpGlobals->sWaveProgression == 0 && !VIDEO_IsShaking() &&
+      abs(s_interpCur.vx - s_interpPrev.vx) <= INTERP_MAX_STEP && abs(s_interpCur.vy - s_interpPrev.vy) <= INTERP_MAX_STEP;
+
+   if (fCan)
+   {
+      fMoved = (s_interpCur.vx != s_interpPrev.vx || s_interpCur.vy != s_interpPrev.vy);
+      for (i = 0; !fMoved && i < s_interpCur.nParty && i < s_interpPrev.nParty; i++)
+      {
+         fMoved = (s_interpCur.px[i] != s_interpPrev.px[i] || s_interpCur.py[i] != s_interpPrev.py[i]);
+      }
+      for (i = 0; !fMoved && i < s_interpCur.nEvt; i++)
+      {
+         fMoved = (s_interpCur.ex[i] != s_interpPrev.ex[i] || s_interpCur.ey[i] != s_interpPrev.ey[i]);
+      }
+   }
+
+   if (!fCan || !fMoved)
+   {
+      VIDEO_UpdateScreen(NULL);
+      g_fInterpActive = FALSE;
+      return;
+   }
+
+   //
+   // 先上屏上一帧的位置（接着上一段补画的终点），再把画布画回真实状态，后面接着画对话框、菜单都对。
+   //
+   PAL_InterpRender(0, 1);
+   PAL_MakeScene();
+   s_fInterpDirty = FALSE;
+   s_qwInterpTick = now;
+   g_fInterpActive = TRUE;
+}
+
+VOID
+PAL_InterpTick(
+   VOID
+)
+{
+   Uint64 now;
+   int    t;
+
+   if (!g_fInterpActive) return;
+   now = SDL_GetTicks();
+   if (now - s_qwInterpTick < INTERP_TICK_MS) return;
+   s_qwInterpTick = now;
+
+   //
+   // 不补画到终点：下一帧上屏的就是这一帧的位置（PAL_ShowScene 先上屏上一帧位置），补到终点会和它重复一帧。
+   // 逻辑帧来晚了（超过一个间隔），就停在最后补画的位置等它。
+   //
+   t = (int)(now - s_qwInterpShow);
+   if (t >= s_iInterpSpan)
+   {
+      g_fInterpActive = FALSE;
+      return;
+   }
+   //
+   // 补一帧要花的时间会拖到下一个逻辑帧，就不补了：插帧只能让画面更顺，不能让游戏变慢（慢手机上自动少补几帧）。
+   //
+   if (t + s_iInterpCost >= s_iInterpSpan)
+   {
+      return;
+   }
+   PAL_InterpRender(t, s_iInterpSpan);
+   t = (int)(SDL_GetTicks() - now);
+   s_iInterpCost = (s_iInterpCost * 3 + t + 3) / 4;   // 最近几次补帧的平均耗时（毫秒）
+}
+
+VOID
+PAL_InterpSettle(
+   VOID
+)
+/*++
+  等待结束：画布若还是补画的画面，画回真实状态（不上屏），后面的绘制都基于真实画面。
+--*/
+{
+   if (!s_fInterpDirty) return;
+   s_fInterpDirty = FALSE;
+   PAL_MakeScene();
+}
+
 BOOL
 PAL_CheckObstacle(
     PAL_POS         pos,
