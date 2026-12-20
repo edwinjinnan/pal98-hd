@@ -6,6 +6,7 @@
 //   - 选文件：系统文件选择器选「仙剑98高清资源包.pal98pak」，直接按 fd 读（不复制 1.9G）。
 //   - 测试：用 hdc 把 .pal98pak 推进 files/（hdc file send -b <包名> x.pal98pak data/storage/el2/base/files/），
 //     下次启动自动导入，导完删掉。
+//   - 换新资源包：游戏里「系统 → 画面设置 → 更换资源包」，确认后重启到导入界面；存档在 files/save/，不受影响。
 //   - 转换可中断续做（libpalinstall.so）；PC（2in1）进游戏前把窗口最大化。
 import { common } from '@kit.AbilityKit';
 import { picker, fileIo as fs } from '@kit.CoreFileKit';
@@ -70,6 +71,8 @@ struct Index {
   @State label: string = '';
   @State tip: string = '';
   @State message: string = '';
+  @State replacing: boolean = false;      // 「更换资源包」进来的：旧资源还在，可以直接回游戏
+  private askTimer: number = -1;
   private filesDir: string = '';
   private timer: number = -1;
   private tipTimer: number = -1;
@@ -85,7 +88,10 @@ struct Index {
     const st = pal.status(this.filesDir);
     hilog.info(DOMAIN, TAG, 'status installed=%{public}s version=%{public}s pending=%{public}s',
       String(st.installed), st.version, st.pending);
-    if (st.installed && st.pending === '') {
+    if (st.installed && st.pending === '' && this.takeMark('.reimport')) {
+      this.replacing = true;
+      this.showImport('选择新的资源包，存档不受影响');
+    } else if (st.installed && st.pending === '') {
       this.enterGame();
     } else if (st.pending !== '') {
       this.startInstall(() => pal.installPath(st.pending, this.filesDir));
@@ -96,6 +102,62 @@ struct Index {
 
   aboutToDisappear(): void {
     this.stopTimers();
+    if (this.askTimer >= 0) {
+      clearInterval(this.askTimer);
+      this.askTimer = -1;
+    }
+  }
+
+  private focusGame(retries: number): void {
+    setTimeout(() => {
+      try {
+        this.getUIContext().getFocusController().requestFocus('SDL_XComponent');
+      } catch (e) {
+        if (retries > 0) {
+          this.focusGame(retries - 1);
+        }
+      }
+    }, 100);
+  }
+
+  // 有这个记号文件就删掉并返回 true
+  private takeMark(name: string): boolean {
+    const p = `${this.filesDir}/${name}`;
+    try {
+      if (!fs.accessSync(p)) {
+        return false;
+      }
+      fs.unlinkSync(p);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // 引擎菜单里选了「更换资源包」（ohos_util.c UTIL_RequestPackReimport）
+  private checkReimportAsk(): void {
+    if (!this.takeMark('.reimport_ask')) {
+      return;
+    }
+    this.getUIContext().showAlertDialog({
+      title: '更换资源包',
+      message: '游戏会重新启动，然后选择新的资源包。\n没存档的进度会丢失，已有的存档不受影响。',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: { value: '取消', action: () => {} },
+      secondaryButton: { value: '重新启动', action: () => this.restartToImport() }
+    });
+  }
+
+  private restartToImport(): void {
+    const ctx = getContext(this) as common.UIAbilityContext;
+    try {
+      fs.closeSync(fs.openSync(`${this.filesDir}/.reimport`, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE));
+      ctx.getApplicationContext().restartApp({ bundleName: ctx.abilityInfo.bundleName, abilityName: ctx.abilityInfo.name });
+    } catch (e) {
+      hilog.error(DOMAIN, TAG, 'restart failed: %{public}s', JSON.stringify(e));
+      this.getUIContext().showAlertDialog({ message: '请手动关闭游戏再打开，就会进入导入界面。' });
+    }
   }
 
   private setupWindow(ctx: common.UIAbilityContext, game: boolean): void {
@@ -175,9 +237,12 @@ struct Index {
       this.enterGame();
     } else {
       this.message = p.message !== '' ? p.message : `${p.failed} 个文件没转成功`;
-      this.phase = pal.status(this.filesDir).installed ? 'game' : 'error';
-      if (this.phase === 'game') {
-        this.enterGame();
+      if (pal.status(this.filesDir).installed) {
+        // 旧资源没动（选错文件、空间不够）：说明原因，留在导入界面，可以重选或回游戏
+        this.replacing = true;
+        this.showImport(this.message);
+      } else {
+        this.phase = 'error';
       }
     }
   }
@@ -220,6 +285,8 @@ struct Index {
   private enterGame(): void {
     this.stopTimers();
     this.setupWindow(getContext(this) as common.UIAbilityContext, true);
+    this.takeMark('.reimport_ask');
+    this.askTimer = setInterval(() => this.checkReimportAsk(), 500);
     this.phase = 'game';
   }
 
@@ -245,6 +312,8 @@ struct Index {
           .height('100%')
           .focusable(true)
           .defaultFocus(true)
+          .focusOnTouch(true)
+          .onLoad(() => this.focusGame(10))      // 从导入页切过来时 defaultFocus 不生效，键盘会没反应
       } else {
         Image($r('app.media.install_bg'))
           .width('100%')
@@ -283,6 +352,8 @@ struct Index {
             Text(this.message)
               .fontSize(20)
               .fontColor('#F5E6C0')
+              .textAlign(TextAlign.Center)
+              .padding({ left: 40, right: 40 })
             if (this.phase === 'error') {
               Row({ space: 20 }) {
                 this.GoldButton('重试', () => {
@@ -296,7 +367,12 @@ struct Index {
                 this.GoldButton('先玩原版画面', () => this.enterGame())
               }
             } else {
-              this.GoldButton('选择资源包', () => this.pickPack())
+              Row({ space: 20 }) {
+                this.GoldButton('选择资源包', () => this.pickPack())
+                if (this.replacing) {
+                  this.GoldButton('返回游戏', () => this.enterGame())
+                }
+              }
             }
             Text('选择「仙剑98高清资源包.pal98pak」（约 1.9G），第一次进游戏前会转换几分钟，转好之后就不用再等')
               .fontSize(14)

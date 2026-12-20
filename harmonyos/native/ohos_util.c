@@ -50,6 +50,18 @@ const char *UTIL_HDArtPath(void) { return g_szArt; }
 BOOL UTIL_OHOSTouchUI(VOID) { return !g_fPC || g_fTouched; }
 VOID UTIL_OHOSNoteTouch(VOID) { g_fTouched = TRUE; }
 
+VOID
+UTIL_RequestPackReimport(
+   VOID
+)
+{
+   char path[PAL_MAX_PATH];
+   int  fd;
+   SDL_snprintf(path, sizeof(path), "%s/.reimport_ask", g_szFiles);
+   fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+   if (fd >= 0) close(fd);
+}
+
 static BOOL
 OHOS_FileExists(
    const char *path

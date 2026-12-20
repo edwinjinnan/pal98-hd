@@ -59,6 +59,17 @@ VIDEO_GPU_GetDriverName(
    VOID
 );
 
+int
+VIDEO_GPU_CanvasSurfaces(
+   VOID
+);
+
+BOOL
+VIDEO_GPU_ResizeCanvas(
+   int             iWidth,
+   int             iHeight
+);
+
 VOID
 VIDEO_GPU_SetOverlay(
    SDL_Surface    *pOverlay,

@@ -82,6 +82,15 @@ PAL_GameMain(
       dwTime = UTIL_NextFrameTime(dwTime, FRAME_TIME);
 
       //
+      // 折叠屏展开 / 合上、分屏、拖窗口：这里没有别的画布大小的表面，可以换画布
+      //
+      if (VIDEO_RefitCanvas(FALSE))
+      {
+         PAL_MakeScene();
+         VIDEO_UpdateScreen(NULL);
+      }
+
+      //
       // Run the main frame routine.
       //
       PAL_StartFrame();

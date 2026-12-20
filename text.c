@@ -988,6 +988,7 @@ PAL_GetWord(
    if (iNumWord == FXMENU_LABEL_OFF) return L"关";
    if (iNumWord == FXMENU_LABEL_NORMAL) return L"标准";
    if (iNumWord == FXMENU_LABEL_STRONG) return L"强";
+   if (iNumWord == SYSMENU_LABEL_REIMPORT) return L"更换资源包";
    if (iNumWord == SYSMENU_LABEL_CHEAT) return L"金手指";
    if (iNumWord == CHEAT_LABEL_INVINCIBLE) return L"无敌";
    if (iNumWord == CHEAT_LABEL_ONEHIT) return L"一击必杀";

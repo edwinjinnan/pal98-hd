@@ -113,6 +113,8 @@ PAL_OpeningMenu(
    //
    AUDIO_PlayMusic(RIX_NUM_OPENINGMENU, TRUE, 1);
 
+   VIDEO_RefitCanvas(TRUE);      // 片头期间窗口比例变了：背景还没画，先换好画布
+
    //
    // Draw the background
    //
@@ -399,15 +401,21 @@ PAL_DisplaySettingsMenu(
 {
    LPBOX           lpBox;
    WORD            wReturnValue;
-   const SDL_Rect  rect = {120, 90, 110, 70};
-   MENUITEM        rgMenuItem[3] = {
+#if defined(PAL_HAS_PACK_REIMPORT) && PAL_HAS_PACK_REIMPORT
+   const int       nItems = 4;
+#else
+   const int       nItems = 3;
+#endif
+   const SDL_Rect  rect = {120, 90, 130, 88};
+   MENUITEM        rgMenuItem[4] = {
       { 1,   SYSMENU_LABEL_HDVIEW,   TRUE,   PAL_XY(133, 102) },
       { 2,   SYSMENU_LABEL_CRT,      TRUE,   PAL_XY(133, 120) },
       { 3,   SYSMENU_LABEL_FX,       TRUE,   PAL_XY(133, 138) },
+      { 4,   SYSMENU_LABEL_REIMPORT, TRUE,   PAL_XY(133, 156) },
    };
 
-   lpBox = PAL_CreateBox(PAL_XY(120, 90), 2, PAL_MenuTextMaxWidth(rgMenuItem, 3) - 1, 0, TRUE);
-   wReturnValue = PAL_ReadMenu(NULL, rgMenuItem, 3, 0, MENUITEM_COLOR);
+   lpBox = PAL_CreateBox(PAL_XY(120, 90), nItems - 1, PAL_MenuTextMaxWidth(rgMenuItem, nItems) - 1, 0, TRUE);
+   wReturnValue = PAL_ReadMenu(NULL, rgMenuItem, nItems, 0, MENUITEM_COLOR);
    PAL_DeleteBox(lpBox);
    VIDEO_UpdateScreen(&rect);
 
@@ -431,6 +439,12 @@ PAL_DisplaySettingsMenu(
       }
       break;
    }
+
+#if defined(PAL_HAS_PACK_REIMPORT) && PAL_HAS_PACK_REIMPORT
+   case 4:
+      UTIL_RequestPackReimport();      // 平台页面弹确认框，确认后重启到导入界面
+      break;
+#endif
    }
 }
 

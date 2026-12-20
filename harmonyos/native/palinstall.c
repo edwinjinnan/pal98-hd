@@ -45,6 +45,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -276,9 +277,15 @@ static char *pak_read(const Pak *pk, const char *name)
 // 进度（ArkTS 每 200 毫秒来取一次）
 // ---------------------------------------------------------------------------------------------------------------
 
+// 空间估算：地图块 AVIF → JPEG、过场 HEVC → 逐帧 JPEG 各涨多少倍（实测日志 "space:" / "install done" 校准）
+#define JPEG_PER_AVIF   2.0
+#define JPEG_PER_VIDEO  7.5
+#define SPACE_MARGIN    (300LL << 20)
+
 static struct {
     atomic_int    running, finished, failed, stage;   // stage: 0 读包，1 转换，2 完成
     atomic_llong  done, total;
+    atomic_llong  jpegBytes;                          // 这次转出来的地图块字节数（写日志，校准空间估算）
     char          message[256];
     char          files[512];
 } g;
@@ -785,6 +792,8 @@ static void *file_worker(void *arg)
                 if (cap < e->size) { free(buf); cap = (size_t)e->size; buf = (uint8_t *)malloc(cap); }
                 if (buf != NULL && read_full(job->pak.fd, buf, (size_t)e->size, off) == 0)
                     rc = avif_to_jpeg(dav, &jp, buf, (size_t)e->size, dst);
+                struct stat st;
+                if (rc == 0 && stat(dst, &st) == 0) atomic_fetch_add(&g.jpegBytes, (long long)st.st_size);
             }
         }
         if (rc != 0) { atomic_fetch_add(&g.failed, 1); LOGW("failed: %{public}s", e->name); }
@@ -831,6 +840,31 @@ static void *video_worker(void *arg)
     return NULL;
 }
 
+// 目录里文件占的字节数（按块算）
+static long long dir_bytes(const char *path)
+{
+    long long n = 0;
+    DIR *d = opendir(path);
+    struct dirent *e;
+    if (d == NULL) return 0;
+    while ((e = readdir(d)) != NULL) {
+        char p[1024];
+        struct stat st;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        snprintf(p, sizeof(p), "%s/%s", path, e->d_name);
+        if (lstat(p, &st) != 0) continue;
+        n += S_ISDIR(st.st_mode) ? dir_bytes(p) : (long long)st.st_blocks * 512;
+    }
+    closedir(d);
+    return n;
+}
+
+static long long free_bytes(const char *path)
+{
+    struct statvfs v;
+    return statvfs(path, &v) == 0 ? (long long)v.f_bavail * (long long)v.f_frsize : -1;
+}
+
 static void *rm_thread(void *arg)
 {
     char *p = (char *)arg;
@@ -868,6 +902,29 @@ static void *install_thread(void *arg)
     }
     free(s);
     char *manifest = pak_read(&job->pak, "hd2d_pack/manifest.json");
+
+    // 先看空间够不够：不够就什么都不动（已经装好的旧资源还能接着用）。旧资源会删掉，它占的也算可用。
+    {
+        long long copy = 0, avif = 0, video = 0, have = free_bytes(g.files), old = dir_bytes(job->art) + dir_bytes(job->game);
+        for (size_t i = 0; i < job->pak.n; i++) {
+            const PakEntry *e = &job->pak.e[i];
+            size_t nl = strlen(e->name);
+            if (nl > 5 && !strcmp(e->name + nl - 5, ".avif")) avif += (long long)e->size;
+            else if (nl > 4 && !strcmp(e->name + nl - 4, ".mp4")) video += (long long)e->size;
+            else copy += (long long)((e->size + 4095) & ~4095ULL);
+        }
+        long long need = copy + (long long)(avif * JPEG_PER_AVIF) + (long long)(video * JPEG_PER_VIDEO) + SPACE_MARGIN;
+        LOGI("space: copy %{public}lld avif %{public}lld video %{public}lld need %{public}lld free %{public}lld old %{public}lld",
+             copy, avif, video, need, have, old);
+        if (have >= 0 && have + old < need) {
+            char m[256];
+            snprintf(m, sizeof(m), "存储空间不够：还差约 %.1f GB，请清理后再试", (double)(need - have - old) / 1e9 + 0.05);
+            set_message(m);
+            free(manifest);
+            atomic_store(&g.failed, 1);
+            goto done;
+        }
+    }
 
     // 版本变了：旧目录改名后台删；同版本：续做
     snprintf(path, sizeof(path), "%s/.installing", job->art);
@@ -944,10 +1001,13 @@ static void *install_thread(void *arg)
         unlink(path);
         if (job->pakpath[0]) unlink(job->pakpath);
     } else {
-        snprintf(path, sizeof(path), "%d 个文件没转成功，可以重进 App 续做", atomic_load(&g.failed));
+        long long left = free_bytes(g.files);
+        if (left >= 0 && left < (100LL << 20)) snprintf(path, sizeof(path), "存储空间用完了，请清理后重新选择资源包，已转好的部分会接着用");
+        else snprintf(path, sizeof(path), "%d 个文件没转成功，可以重进 App 续做", atomic_load(&g.failed));
         set_message(path);
     }
-    LOGI("install done in %{public}ld s, failed %{public}d", (long)(time(NULL) - t0), atomic_load(&g.failed));
+    LOGI("install done in %{public}ld s, failed %{public}d; map jpeg %{public}lld, installed %{public}lld",
+         (long)(time(NULL) - t0), atomic_load(&g.failed), (long long)atomic_load(&g.jpegBytes), dir_bytes(job->art) + dir_bytes(job->game));
 
 done:
     close(job->pak.fd);
@@ -968,6 +1028,8 @@ static int start_install(int fd, const char *files, const char *pakpath)
     atomic_store(&g.stage, 0);
     atomic_store(&g.done, 0);
     atomic_store(&g.total, 0);
+    atomic_store(&g.jpegBytes, 0);
+    snprintf(g.files, sizeof(g.files), "%s", files);
     set_message("");
     Job *job = (Job *)calloc(1, sizeof(Job));
     if (job == NULL) { atomic_store(&g.running, 0); close(fd); return -1; }

@@ -1072,12 +1072,42 @@ PAL_MTAspect(
    return (h > 0) ? (float)w / h : 1.6f;
 }
 
+//
+// 窗口归一化坐标 → 画面（视口）归一化坐标。画面铺满窗口时两者一样；窗口比例刚变、画布还没换时
+// 画面四周有黑边，菜单钮和列表项都画在画面里，判定要跟着画面走。
+//
+static VOID
+PAL_MTToView(
+   float  x,
+   float  y,
+   float *px,
+   float *py
+)
+{
+   float w = gfTouchXMax - gfTouchXMin, h = gfTouchYMax - gfTouchYMin;
+   *px = (w > 0.01f) ? (x - gfTouchXMin) / w : x;
+   *py = (h > 0.01f) ? (y - gfTouchYMin) / h : y;
+}
+
+static BOOL
+PAL_MTOnMenuButton(
+   float  vx,
+   float  vy,
+   float  slack
+)
+{
+   // 按钮大小按画面高度算：画面越方，占的宽度比例越大（VIDEO_MakeTouchMenuButton，左缘在离右边 0.135 倍高处）
+   float a = (float)g_iCanvasW / g_iCanvasH;
+   return vx > SDL_min(MT_MENU_X, 1.0f - 0.16f / a) - slack && vy < MT_MENU_Y + slack;
+}
+
 static VOID
 PAL_ModernTouch(
    const SDL_Event *e
 )
 {
-   float a = PAL_MTAspect();
+   float a = PAL_MTAspect(), vx, vy;
+   PAL_MTToView(e->tfinger.x, e->tfinger.y, &vx, &vy);
    switch (e->type)
    {
    case SDL_EVENT_FINGER_DOWN:
@@ -1091,7 +1121,7 @@ PAL_ModernTouch(
          g_MT.y0 = g_MT.sy = g_MT.y = e->tfinger.y;
          g_MT.t0 = SDL_GetTicks();
          g_MT.fDrag = g_MT.fTwo = FALSE;
-         g_MT.fMenuBtn = (e->tfinger.x > MT_MENU_X && e->tfinger.y < MT_MENU_Y);
+         g_MT.fMenuBtn = PAL_MTOnMenuButton(vx, vy, 0.0f);
       }
       else if (g_MT.id2 == 0 && !g_MT.fDrag)
       {
@@ -1142,13 +1172,13 @@ PAL_ModernTouch(
       if (e->tfinger.fingerID != g_MT.id) break;
       if (e->type == SDL_EVENT_FINGER_UP)
       {
-         if (g_MT.fMenuBtn && !g_MT.fTwo && e->tfinger.x > MT_MENU_X - 0.04f && e->tfinger.y < MT_MENU_Y + 0.04f)
+         if (g_MT.fMenuBtn && !g_MT.fTwo && PAL_MTOnMenuButton(vx, vy, 0.04f))
          {
             g_InputState.dwKeyPress |= kKeyMenu;
          }
          else if (!g_MT.fTwo && !g_MT.fDrag && SDL_GetTicks() - g_MT.t0 < MT_TAP_MS)
          {
-            if (!PAL_TouchHitTest(e->tfinger.x, e->tfinger.y))
+            if (!PAL_TouchHitTest(vx, vy))
             {
                g_InputState.dwKeyPress |= kKeySearch;
             }
@@ -1391,9 +1421,11 @@ PAL_OHOSMouseEventFilter(
       nx = e->button.x / w; ny = e->button.y / h;
       if (!g_OM.fWalk && SDL_GetTicks() - g_OM.t0 < OM_HOLD_MS)
       {
-         if (UTIL_OHOSTouchUI() && nx > MT_MENU_X && ny < MT_MENU_Y)
+         float vx, vy;
+         PAL_MTToView(nx, ny, &vx, &vy);
+         if (UTIL_OHOSTouchUI() && PAL_MTOnMenuButton(vx, vy, 0.0f))
             g_InputState.dwKeyPress |= kKeyMenu;
-         else if (!PAL_TouchHitTest(nx, ny))
+         else if (!PAL_TouchHitTest(vx, vy))
             g_InputState.dwKeyPress |= kKeySearch;
       }
       if (g_OM.fWalk || SDL_GetTicks() - g_OM.t0 >= OM_HOLD_MS) g_InputState.dir = kDirUnknown;

@@ -37,6 +37,8 @@ const char *UTIL_HDArtPath(void);
 # define PAL_HAS_TOUCH         1
 # define PAL_HAS_MOUSE         0                   // 不用老的九宫格鼠标；鸿蒙 PC 的鼠标由 PAL_OHOSMouse 处理
 # define PAL_OHOS_MOUSE        1
+# define PAL_LIVE_CANVAS       1                   // 折叠屏展开 / 合上、分屏、拖窗口后按新比例重定画布（VIDEO_RefitCanvas）
+# define PAL_HAS_PACK_REIMPORT 1                   // 「画面设置」里有「更换资源包」
 # define PAL_DEFAULT_WINDOW_WIDTH   320
 # define PAL_DEFAULT_WINDOW_HEIGHT  200
 # define PAL_DEFAULT_TEXTURE_WIDTH   1280
@@ -82,6 +84,14 @@ UTIL_OHOSTouchUI(
 
 VOID
 UTIL_OHOSNoteTouch(
+   VOID
+);
+
+//
+// 「更换资源包」：留个记号，ArkTS 页面看到后弹确认框，确认就重启到导入界面。
+//
+VOID
+UTIL_RequestPackReimport(
    VOID
 );
 
