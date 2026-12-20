@@ -14,7 +14,7 @@ jobs:
     - name: Install Dependencies
       run: |
         sudo apt update
-        sudo apt-get install libfltk1.3-dev libasound2-dev libxrandr-dev upx-ucl pipx fuse imagemagick && pipx install cloudsmith-cli
+        sudo apt-get install libfltk1.3-dev libasound2-dev libxrandr-dev libx11-dev libxext-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev libpulse-dev upx-ucl pipx fuse imagemagick && pipx install cloudsmith-cli
     - uses: actions/checkout@v4
     - name: submodules
       run: |
