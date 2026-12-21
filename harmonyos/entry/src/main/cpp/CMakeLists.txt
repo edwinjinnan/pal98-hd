@@ -42,7 +42,7 @@ file(GLOB PAL_SOURCES
     ${PAL_ROOT}/liboggvorbis/src/*.c
     ${PAL_ROOT}/libmad/*.c
     ${PAL_ROOT}/timidity/*.c)
-list(APPEND PAL_SOURCES ${OHOS_NATIVE}/ohos_util.c)
+list(APPEND PAL_SOURCES ${OHOS_NATIVE}/ohos_util.c ${OHOS_NATIVE}/ohos_pad.c)
 
 add_library(main SHARED ${PAL_SOURCES})
 target_include_directories(main PRIVATE

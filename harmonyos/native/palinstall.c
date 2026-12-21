@@ -24,6 +24,7 @@
 //
 
 #include <napi/native_api.h>
+#include <dlfcn.h>
 #include <hilog/log.h>
 #include <multimedia/image_framework/image/image_packer_native.h>
 #include <multimedia/image_framework/image/pixelmap_native.h>
@@ -1094,6 +1095,24 @@ static void set_bool(napi_env env, napi_value obj, const char *k, int v)
 }
 
 // status(filesDir) → { installed, version, pending }：pending = files/ 里放着的 .pal98pak（hdc 推进来的），有就自动导入
+// padKey(code, down)：手柄按键转给引擎（ohos_pad.c UTIL_OHOSPadKey）。引擎在 libmain.so 里，SDL 装进来以后才找得到。
+static napi_value N_padKey(napi_env env, napi_callback_info info)
+{
+    static void (*fn)(int, int) = NULL;
+    size_t argc = 2;
+    napi_value argv[2];
+    int32_t code = 0;
+    bool down = false;
+    napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+    if (argc < 2 || napi_get_value_int32(env, argv[0], &code) != napi_ok || napi_get_value_bool(env, argv[1], &down) != napi_ok) return NULL;
+    if (fn == NULL) {
+        void *lib = dlopen("libmain.so", RTLD_NOW | RTLD_NOLOAD);
+        if (lib != NULL) fn = (void (*)(int, int))dlsym(lib, "UTIL_OHOSPadKey");
+    }
+    if (fn != NULL) fn(code, down ? 1 : 0);
+    return NULL;
+}
+
 static napi_value N_status(napi_env env, napi_callback_info info)
 {
     size_t argc = 1;
@@ -1191,6 +1210,7 @@ static napi_value Init(napi_env env, napi_value exports)
         { "status", NULL, N_status, NULL, NULL, NULL, napi_default, NULL },
         { "installFd", NULL, N_installFd, NULL, NULL, NULL, napi_default, NULL },
         { "installPath", NULL, N_installPath, NULL, NULL, NULL, napi_default, NULL },
+        { "padKey", NULL, N_padKey, NULL, NULL, NULL, napi_default, NULL },
         { "progress", NULL, N_progress, NULL, NULL, NULL, napi_default, NULL },
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);

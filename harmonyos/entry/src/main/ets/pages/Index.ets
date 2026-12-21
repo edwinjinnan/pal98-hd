@@ -395,6 +395,14 @@ struct Index {
       if (this.phase !== 'game') {
         return false;
       }
+      // 手柄的按键（A = 2301 … 右摇杆 = 2315）：SDL 不认这些键码，直接转给引擎。
+      // 返回已处理，不然没人要的 B 键系统会当成「返回」
+      if (e.keyCode >= KeyCode.KEYCODE_BUTTON_A && e.keyCode <= KeyCode.KEYCODE_BUTTON_THUMBR) {
+        if (e.type === KeyType.Down || e.type === KeyType.Up) {
+          pal.padKey(e.keyCode, e.type === KeyType.Down);
+        }
+        return true;
+      }
       const used = this.getUIContext().dispatchKeyEvent('SDL_XComponent', e);
       return used || e.keyCode === KeyCode.KEYCODE_ESCAPE;
     })

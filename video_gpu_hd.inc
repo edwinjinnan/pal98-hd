@@ -69,7 +69,7 @@ HD_ImageLoad(
 #define HD_RETRY_MS     2000            // 高清图读失败后隔多久再试（2026-12-14：原来一次失败就整张图 / 整局退回原版）
 #define HD_CHUNK_BUDGET 96              // 解码后常驻的整景图块 + 法线深度块上限（每块 1 MiB），超了丢掉离视口远的
 
-enum { kHDFile = 1, kHDBad = 2, kHDPanel = 3 };   // kHDPanel：运行时按尺寸拼的国风面板（VIDEO_HD_RegisterPanelRLE）
+enum { kHDFile = 1, kHDBad = 2, kHDPanel = 3, kHDDigit = 4 };   // kHDPanel：运行时按尺寸拼的国风面板（VIDEO_HD_RegisterPanelRLE）
 
 typedef struct tagGPUHDINSTANCE
 {
@@ -85,7 +85,7 @@ typedef struct tagGPUHDINSTANCE
 typedef struct tagHDENTRY
 {
    Uint64 key;      // 0 = 空槽
-   Uint8  state;    // kHDFile / kHDBad / kHDPanel
+   Uint8  state;    // kHDFile / kHDBad / kHDPanel / kHDDigit（用墨色数字换色拼的彩色数字，VIDEO_HD_RegisterDigitRLE）
    Uint32 epoch;    // 装进高清图集时的图集代数；与当前代数不同就要重新装
    Uint16 x, y, w, h;   // 在高清图集里的位置和大小（超框精灵含外扩）
    Uint16 padX, padY;   // 超框精灵四周外扩（高清像素），其余为 0
@@ -138,10 +138,13 @@ static struct
    char                     szDump[PAL_MAX_PATH];
 
    SDL_GPUGraphicsPipeline *pSpritePipeline;
+   SDL_GPUGraphicsPipeline *pGlyphEdgePipeline;   // 字和数字的柔和边缘（glyph_edge.frag）；NULL = 平台不支持，照旧硬边
    SDL_GPUGraphicsPipeline *pEffectPipeline;
    SDL_GPUGraphicsPipeline *pPresentPipeline;
    SDL_GPUGraphicsPipeline *pCRTPipeline;      // 复古 CRT 滤镜（画到窗口时套上），第一次用到时建
    BOOL                     fCRT;
+   SDL_GPUGraphicsPipeline *pUpscalePipeline;  // 放大到屏幕物理像素（sgsr.frag），第一次用到时建
+   BOOL                     fNoUpscale;        // 平台不支持或建不出来
    BOOL                     fDOF;            // 景深（离主角远的地方虚化），「画面设置」里开关
    INT                      iFX;             // 特效强度：0 关、1 标准、2 强（系统菜单「画面设置」）
    float                    fTrauma;         // 震屏能量 0..1，按时间衰减；偏移量 ∝ 能量
@@ -177,6 +180,7 @@ static struct
    Uint8                    bPending;        // 1 = 精灵，2 = 地图地块，3 = 字
    Uint16                   wPendingX, wPendingY;
    Uint16                   wPendingPadX, wPendingPadY;   // 精灵的超框外扩（只在 bPending == 1 时有意义）
+   BOOL                     fPendingSoft;                 // 精灵：边缘也用 glyph_edge 补（换色数字）
    BOOL                     fPendingFill;                 // 地图地块：有填充地块高清版（在高清图集 wPendingFillX/Y）
    Uint16                   wPendingFillX, wPendingFillY;
    int                      iPendingMX, iPendingMY;       // 地图地块：整块左上角的地图像素坐标
@@ -657,6 +661,117 @@ VIDEO_HD_BuildPanel(
    return pOut;
 }
 
+static struct
+{
+   Uint64   key, ink;      // 彩色数字精灵的指纹，同一个数字的墨色高清图的指纹
+   Uint8    r, g, b;
+   Uint8    w, h;          // 墨色数字的原版尺寸（「1」和斜杠的彩色精灵窄一点，居中放）
+} gHDDigits[40];
+static int g_nHDDigits = 0;
+
+static SDL_Surface *
+VIDEO_HD_BuildDigit(
+   Uint64 key,
+   int    w,
+   int    h
+)
+/*++
+  拼一张彩色高清数字：字形取美术包里的墨色数字，颜色取原版精灵的，右下带描影（和原版一样，深浅底上都看得清）。
+--*/
+{
+   SDL_Surface *pInk, *pOut;
+   int          i, x, y, ox, oy, padX = 0, padY = 0, d = SDL_max(gHD.iScale * 3 / 8, 1);
+
+   for (i = 0; i < g_nHDDigits && gHDDigits[i].key != key; i++);
+   if (i == g_nHDDigits) return NULL;
+   pInk = VIDEO_GPU_HDLoadSprite(gHDDigits[i].ink, gHDDigits[i].w, gHDDigits[i].h, &padX, &padY);
+   pOut = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32);
+   if (pInk == NULL || pOut == NULL || padX != 0 || padY != 0)
+   {
+      if (pInk != NULL) SDL_DestroySurface(pInk);
+      if (pOut != NULL) SDL_DestroySurface(pOut);
+      return NULL;
+   }
+   ox = (pInk->w - w) / 2;
+   oy = (pInk->h - h) / 2;
+   for (y = 0; y < h; y++)
+   {
+      BYTE *o = (BYTE *)pOut->pixels + y * pOut->pitch;
+      for (x = 0; x < w; x++, o += 4)
+      {
+#define INK(px, py) (((px) >= 0 && (py) >= 0 && (px) < pInk->w && (py) < pInk->h) ? ((BYTE *)pInk->pixels)[(py) * pInk->pitch + (px) * 4 + 3] : 0)
+         int u = x + ox, v = y + oy, a = INK(u, v), s = SDL_max(INK(u - d, v - d), SDL_max(INK(u - d, v), INK(u, v - d)));
+#undef INK
+         int t = a + s * (255 - a) / 255;       // 描影在下，字在上
+         o[0] = (BYTE)(t ? gHDDigits[i].r * a / t : 0);
+         o[1] = (BYTE)(t ? gHDDigits[i].g * a / t : 0);
+         o[2] = (BYTE)(t ? gHDDigits[i].b * a / t : 0);
+         o[3] = (BYTE)t;
+      }
+   }
+   SDL_DestroySurface(pInk);
+   return pOut;
+}
+
+VOID
+VIDEO_HD_RegisterDigitRLE(
+   LPCBITMAPRLE lpBitmapRLE,
+   LPCBITMAPRLE lpInkRLE
+)
+/*++
+  把这张彩色数字精灵（黄 / 蓝 / 青）登记成高清数字：美术包没有它的高清图时，用同一个数字的墨色高清图换色（lpInkRLE）。
+  原来这些数字（状态、金钱、存档次数、道具数量）是 8 像素高的点阵直接放大，旁边都是高清字，看着就是糊的。
+--*/
+{
+   const BYTE *p = lpBitmapRLE, *q;
+   UINT        w, h, iw, ih, n, i, rgCount[256];
+   Uint64      key, ink;
+   HDENTRY    *pEntry;
+   int         best = -1;
+   SDL_Color  *pPal;
+
+   if (gHD.pEntries == NULL || gHD.iScale <= 0 || p == NULL || lpInkRLE == NULL || g_nHDDigits >= (int)SDL_arraysize(gHDDigits)) return;
+   w = PAL_RLEGetWidth(lpBitmapRLE); h = PAL_RLEGetHeight(lpBitmapRLE);
+   iw = PAL_RLEGetWidth(lpInkRLE); ih = PAL_RLEGetHeight(lpInkRLE);
+   if (p[0] == 0x02 && p[1] == 0x00 && p[2] == 0x00 && p[3] == 0x00) p += 4;
+   key = VIDEO_GPU_HDHash(p, VIDEO_GPU_HDRLELength(p, w, h));
+   ink = VIDEO_GPU_HDHash(lpInkRLE, VIDEO_GPU_HDRLELength(lpInkRLE, iw, ih));
+   pEntry = VIDEO_GPU_HDSlot(key);
+   if (pEntry->key == key) return;                    // 登记过，或美术包里有它自己的高清图
+   if (VIDEO_GPU_HDSlot(ink)->key != ink || VIDEO_GPU_HDSlot(ink)->state != kHDFile) return;
+
+   //
+   // 颜色：数字里最多的那个亮色
+   //
+   pPal = PAL_GetPalette(0, FALSE);
+   if (pPal == NULL) return;
+   SDL_zeroa(rgCount);
+   for (q = p + 4, n = 0; n < w * h; )
+   {
+      BYTE t = *q++;
+      if (t & 0x80) { n += t & 0x7F; continue; }
+      for (i = 0; i < t; i++) rgCount[*q++]++;
+      n += t;
+   }
+   for (i = 0; i < 256; i++)
+   {
+      if (rgCount[i] != 0 && pPal[i].r + pPal[i].g + pPal[i].b > 200 && (best < 0 || rgCount[i] > rgCount[best])) best = (int)i;
+   }
+   if (best < 0) return;
+   gHDDigits[g_nHDDigits].key = key;
+   gHDDigits[g_nHDDigits].ink = ink;
+   gHDDigits[g_nHDDigits].w = (Uint8)iw;
+   gHDDigits[g_nHDDigits].h = (Uint8)ih;
+   gHDDigits[g_nHDDigits].r = pPal[best].r;
+   gHDDigits[g_nHDDigits].g = pPal[best].g;
+   gHDDigits[g_nHDDigits].b = pPal[best].b;
+   g_nHDDigits++;
+   SDL_zerop(pEntry);
+   pEntry->key = key;
+   pEntry->state = kHDDigit;
+   pEntry->epoch = gHD.dwEpoch - 1;
+}
+
 BOOL
 VIDEO_HD_RegisterPanelRLE(
    LPCBITMAPRLE lpBitmapRLE
@@ -710,7 +825,7 @@ VIDEO_GPU_HDFind(
       return NULL;
    }
    pEntry = VIDEO_GPU_HDSlot(key);
-   if (pEntry->key != key || (pEntry->state != kHDFile && pEntry->state != kHDPanel))
+   if (pEntry->key != key || (pEntry->state != kHDFile && pEntry->state != kHDPanel && pEntry->state != kHDDigit))
    {
       return NULL;
    }
@@ -723,6 +838,7 @@ VIDEO_GPU_HDFind(
          return NULL;                     // 刚读失败过：这段时间照原版画，到点再试
       }
       pRGBA = (pEntry->state == kHDPanel) ? VIDEO_HD_BuildPanel(w, h, 14 * gHD.iScale)
+            : (pEntry->state == kHDDigit) ? VIDEO_HD_BuildDigit(key, w, h)
             : fSprite ? VIDEO_GPU_HDLoadSprite(key, uiWidth, uiHeight, &padX, &padY)
                       : VIDEO_GPU_HDLoadPicture(key, w, h);
       if (pRGBA == NULL)
@@ -1576,6 +1692,7 @@ VIDEO_GPU_HDPrepareRLE(
    {
       gHD.fPending = TRUE;
       gHD.bPending = 1;
+      gHD.fPendingSoft = (pEntry->state == kHDDigit);
       gHD.wPendingX = pEntry->x;
       gHD.wPendingY = pEntry->y;
       gHD.wPendingPadX = pEntry->padX;
@@ -2194,6 +2311,7 @@ VIDEO_HD_LoadSettings(
 {
    char  szPath[PAL_MAX_PATH], szLine[64];
    FILE *fp;
+   int   iVer = 0;
 
    VIDEO_HD_SettingsPath(szPath, sizeof(szPath));
    fp = fopen(szPath, "r");
@@ -2204,8 +2322,12 @@ VIDEO_HD_LoadSettings(
       else if (SDL_strncmp(szLine, "crt=", 4) == 0) gHD.fCRT = (SDL_atoi(szLine + 4) != 0);
       else if (SDL_strncmp(szLine, "dof=", 4) == 0) gHD.fDOF = (SDL_atoi(szLine + 4) != 0);
       else if (SDL_strncmp(szLine, "fx=", 3) == 0) gHD.iFX = SDL_clamp(SDL_atoi(szLine + 3), 0, 2);
+      else if (SDL_strncmp(szLine, "ver=", 4) == 0) iVer = SDL_atoi(szLine + 4);
    }
    fclose(fp);
+#if defined(PAL_HD_CRT_RESET) && PAL_HD_CRT_RESET
+   if (iVer < 2) gHD.fCRT = FALSE;
+#endif
    UTIL_LogOutput(LOGLEVEL_WARNING, "[HD] settings loaded: hd=%d crt=%d fx=%d\n", gHD.fHidden ? 0 : 1, gHD.fCRT ? 1 : 0, gHD.iFX);
 }
 
@@ -2221,7 +2343,7 @@ VIDEO_HD_SaveSettings(
    VIDEO_HD_SettingsPath(szPath, sizeof(szPath));
    fp = fopen(szPath, "w");
    if (fp == NULL) return;
-   fprintf(fp, "hd=%d\ncrt=%d\nfx=%d\ndof=%d\n", gHD.fHidden ? 0 : 1, gHD.fCRT ? 1 : 0, gHD.iFX, gHD.fDOF ? 1 : 0);
+   fprintf(fp, "hd=%d\ncrt=%d\nfx=%d\ndof=%d\nver=2\n", gHD.fHidden ? 0 : 1, gHD.fCRT ? 1 : 0, gHD.iFX, gHD.fDOF ? 1 : 0);
    fclose(fp);
 }
 
@@ -2901,6 +3023,14 @@ VIDEO_GPU_HDWriteImage(
    }
 }
 
+static BOOL
+VIDEO_GPU_HDSoft(
+   int i
+)
+{
+   return (gHD.pInstances[i].hd & 15) == 3 || (gHD.pInstances[i].hd & 64) != 0;
+}
+
 static VOID
 VIDEO_GPU_HDDrawBatch(
    SDL_GPUCommandBuffer *pCommands,
@@ -3014,7 +3144,31 @@ VIDEO_GPU_HDDrawBatch(
          rgUniform[0] = viewport.w;
          rgUniform[1] = viewport.h;
          SDL_PushGPUVertexUniformData(pCommands, 0, rgUniform, sizeof(rgUniform));
-         SDL_DrawGPUPrimitives(pPass, 4, j - i, 0, i);
+         if (gHD.pGlyphEdgePipeline == NULL)
+         {
+            SDL_DrawGPUPrimitives(pPass, 4, j - i, 0, i);
+         }
+         else
+         {
+            //
+            // 每一小段同色的字画完，紧接着补它们的边缘，再画后面的：先后顺序不能乱（描影在下，字在上）
+            //
+            int a = i, k = i;
+            while (k < j)
+            {
+               int e;
+               while (k < j && !VIDEO_GPU_HDSoft(k)) k++;
+               for (e = k; e < j && VIDEO_GPU_HDSoft(e) && gHD.pInstances[e].color == gHD.pInstances[k].color; e++);
+               SDL_DrawGPUPrimitives(pPass, 4, e - a, 0, a);
+               if (e > k)
+               {
+                  SDL_BindGPUGraphicsPipeline(pPass, gHD.pGlyphEdgePipeline);
+                  SDL_DrawGPUPrimitives(pPass, 4, e - k, 0, k);
+                  SDL_BindGPUGraphicsPipeline(pPass, gHD.pSpritePipeline);
+               }
+               a = k = e;
+            }
+         }
          i = j;
       }
       SDL_EndGPURenderPass(pPass);
@@ -3150,6 +3304,46 @@ VIDEO_GPU_HDDrawCRT(
    rgSize[4] = (float)SCREEN_WIDTH; rgSize[5] = (float)SCREEN_HEIGHT; rgSize[6] = rgSize[7] = 0.0f;
    SDL_PushGPUFragmentUniformData(pCommands, 0, rgSize, sizeof(rgSize));
    VIDEO_GPU_DrawFullscreen(pCommands, pSwapchain, pViewport, TRUE, gHD.pCRTPipeline, pImage, gGPU.pLinearSampler);
+   return TRUE;
+}
+
+static BOOL
+VIDEO_GPU_HDUpscale(
+   SDL_GPUCommandBuffer *pCommands,
+   SDL_GPUTexture       *pSwapchain,
+   const SDL_Rect       *pViewport,
+   SDL_GPUTexture       *pImage,
+   Uint32                uiImageWidth,
+   Uint32                uiImageHeight
+)
+/*++
+  把 4 倍高清画面放大到屏幕的物理像素（sgsr.frag）。返回 FALSE = 用不上（原版画面、屏幕不比画面大、平台不支持），
+  调用方照旧画。手机上放大 1.6 倍、平板和电脑 2.4 倍，原来是直接线性放大，屏幕越大越糊。
+--*/
+{
+   const float rgSize[4] = { (float)uiImageWidth, (float)uiImageHeight, (float)pViewport->w, (float)pViewport->h };
+
+#if !defined(PAL_HD_UPSCALE) || !PAL_HD_UPSCALE
+   return FALSE;                    // 只在鸿蒙版开（pal_config.h），别的平台照旧
+#endif
+   if (gHD.fNoUpscale || gHD.fHidden || gHD.iScale == 0 || pImage != gHD.pScreen) return FALSE;
+   if (pViewport->w <= (int)uiImageWidth || pViewport->h <= (int)uiImageHeight) return FALSE;
+   if (gHD.pUpscalePipeline == NULL)
+   {
+      if (SDL_GetGPUShaderFormats(gGPU.pDevice) & SDL_GPU_SHADERFORMAT_SPIRV)
+      {
+         gHD.pUpscalePipeline = VIDEO_GPU_CreatePipeline(VIDEO_GPU_CreateShader(sgsr_frag_spv, sizeof(sgsr_frag_spv),
+            NULL, 0, NULL, 0, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1),
+            SDL_GetGPUSwapchainTextureFormat(gGPU.pDevice, gGPU.pWindow), FALSE);
+      }
+      if (gHD.pUpscalePipeline == NULL)
+      {
+         gHD.fNoUpscale = TRUE;
+         return FALSE;
+      }
+   }
+   SDL_PushGPUFragmentUniformData(pCommands, 0, rgSize, sizeof(rgSize));
+   VIDEO_GPU_DrawFullscreen(pCommands, pSwapchain, pViewport, TRUE, gHD.pUpscalePipeline, pImage, gGPU.pLinearSampler);
    return TRUE;
 }
 
@@ -3511,7 +3705,7 @@ VIDEO_HD_ShakeActive(
 
 static SDL_GPUGraphicsPipeline *
 VIDEO_GPU_HDCreateSpritePipeline(
-   VOID
+   BOOL fGlyphEdge
 )
 {
    SDL_GPUGraphicsPipelineCreateInfo info;
@@ -3520,7 +3714,9 @@ VIDEO_GPU_HDCreateSpritePipeline(
    SDL_GPUVertexAttribute            attributes[7];
    SDL_GPUGraphicsPipeline          *pPipeline = NULL;
    SDL_GPUShader *pVertexShader = VIDEO_GPU_HD_SHADER(sprite_hd_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-   SDL_GPUShader *pFragmentShader = VIDEO_GPU_HD_SHADER(sprite_hd_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 0);
+   SDL_GPUShader *pFragmentShader = fGlyphEdge ?
+      VIDEO_GPU_CreateShader(glyph_edge_frag_spv, sizeof(glyph_edge_frag_spv), NULL, 0, NULL, 0, SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 0) :
+      VIDEO_GPU_HD_SHADER(sprite_hd_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 0);
 
    if (pVertexShader != NULL && pFragmentShader != NULL)
    {
@@ -3554,6 +3750,16 @@ VIDEO_GPU_HDCreateSpritePipeline(
 
       SDL_zero(target);
       target.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+      if (fGlyphEdge)
+      {
+         target.blend_state.enable_blend = true;
+         target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+         target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+         target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+         target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+         target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;      // 目标的 alpha 记的是来源，留着
+         target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+      }
 
       SDL_zero(info);
       info.rasterizer_state.enable_depth_clip = true;   // 同 video_gpu.c：设备不要求 depth clamp
@@ -3626,7 +3832,13 @@ VIDEO_GPU_HDInit(
    w = SCREEN_WIDTH * gHD.iScale;
    h = SCREEN_HEIGHT * gHD.iScale;
 
-   gHD.pSpritePipeline = VIDEO_GPU_HDCreateSpritePipeline();
+   gHD.pSpritePipeline = VIDEO_GPU_HDCreateSpritePipeline(FALSE);
+#if defined(PAL_HD_SOFT_TEXT) && PAL_HD_SOFT_TEXT
+   if (SDL_GetGPUShaderFormats(gGPU.pDevice) & SDL_GPU_SHADERFORMAT_SPIRV)
+   {
+      gHD.pGlyphEdgePipeline = VIDEO_GPU_HDCreateSpritePipeline(TRUE);
+   }
+#endif
    gHD.pEffectPipeline = VIDEO_GPU_CreatePipeline(
       VIDEO_GPU_HD_SHADER(effect_hd_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, FALSE);
    gHD.pPresentPipeline = VIDEO_GPU_CreatePipeline(

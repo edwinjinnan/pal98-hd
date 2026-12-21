@@ -61,6 +61,14 @@ PAL_ClickMoveTo(
    BOOL     fHold
 );
 
+//
+// 地图上现在能点（不是菜单、对话、战斗）。
+//
+BOOL
+PAL_ClickMoveOnMap(
+   VOID
+);
+
 BOOL
 PAL_ClickMoveOnLink(
    VOID

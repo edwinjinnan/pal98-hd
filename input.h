@@ -35,6 +35,10 @@ typedef struct tagPALINPUTSTATE
    int                    axisX,axisY;
    BOOL                   joystickNeedUpdate;
 #endif
+#if defined(PAL_CLICK_MOVE) && PAL_CLICK_MOVE
+   BOOL                   fSteer;           // 手柄摇杆 / 手指拖动正指着一个方向（flSteerX / Y，右、下为正）
+   float                  flSteerX, flSteerY;
+#endif
 } PALINPUTSTATE;
 
 enum PALKEY

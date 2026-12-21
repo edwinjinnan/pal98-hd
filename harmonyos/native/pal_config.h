@@ -37,6 +37,14 @@ const char *UTIL_HDArtPath(void);
 # define PAL_HAS_TOUCH         1
 # define PAL_HAS_MOUSE         0                   // 不用老的九宫格鼠标；鸿蒙 PC 的鼠标由 PAL_OHOSMouse 处理
 # define PAL_OHOS_MOUSE        1
+# define PAL_OHOS_PAD          1                   // 游戏手柄（ohos_pad.c：系统的 Game Controller Kit）
+# define PAL_WASD              1                   // 战斗外 W / A / S / D 也是方向键（战斗里仍是原来的键位）；C = 状态，V = 装备
+# define PAL_NO_CRT_KEY        1                   // C 键不再切复古滤镜（误按一下整个画面就糊了，还会存下来）；「画面设置」里照样能开
+# define PAL_HD_UPSCALE        1                   // 高清画面按屏幕物理像素重建（sgsr.frag），不直接线性放大
+# define PAL_HD_SOFT_TEXT      1                   // 字和数字的边缘按字库灰度过渡，不切成硬台阶
+# define PAL_HD_DIGITS         1                   // 状态、金钱、存档次数的数字用美术包里的高清数字，不放大 8 像素点阵
+# define PAL_ARROW_REPEAT      1                   // 按住方向键 / 翻页键，菜单和列表一直往下翻
+# define PAL_HD_CRT_RESET      1                   // 以前的版本误按 C 就一直开着复古滤镜：升级后第一次进来关掉一次
 # define PAL_LIVE_CANVAS       1                   // 折叠屏展开 / 合上、分屏、拖窗口后按新比例重定画布（VIDEO_RefitCanvas）
 # define PAL_CLICK_MOVE        1                   // 点地面自动寻路走过去，点人物 / 物品走到跟前调查（play.c PAL_ClickMove）
 # define PAL_HD_DOF_DEFAULT    0                   // 「远近虚化」（景深）默认关：大屏上走路时虚实一直变，看着晕

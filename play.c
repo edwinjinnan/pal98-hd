@@ -585,6 +585,8 @@ PAL_Search(
 #define CM_ZONE      100               // 踩进触发区多算这么多步
 #define CM_LINK      60                // 走一次楼梯（踩上去自动走一段的地方）算这么多步
 #define CM_BUCKETS   128               // 大于一步的最大代价
+#define CM_DETOUR    12                // 点的地方走不到时：为了靠近一步（32）最多肯多走 128 / 12 步
+#define CM_DETOUR_HOLD 45              // 按住走时：最多 128 / 45 步，再远就停在墙边，不往反方向绕
 #define CM_INF       0x7FFFFFFF
 
 static const int  g_cmDX[4] = { -1, -1, 1, 1 };       // kDirSouth, kDirWest, kDirNorth, kDirEast
@@ -592,6 +594,8 @@ static const int  g_cmDY[4] = { 1, -1, -1, 1 };
 
 static struct
 {
+   BOOL     fSlide;                    // 这一帧的方向是撞墙后改的，画完要还原
+   PALDIRECTION dirSlide;
    BOOL     fMapIdle;                  // 主循环正在等下一帧：这时点的是地图，不是菜单、对话
    BOOL     fActive, fHold, fAuto;     // fAuto：这一帧的方向是自动走按的
    float    fx, fy;                    // 按住时光标的位置（画布 0..1）
@@ -604,7 +608,7 @@ static struct
    int      ex, ey;                    // 走完上一步应该在的位置
    BYTE     rgPath[CM_NODES];
    int      rgDist[CM_NODES];
-   BYTE     rgFlag[CM_NODES];          // 1 = 算过能不能走，2 = 能走，4 = 触发区，8 = 楼梯
+   BYTE     rgFlag[CM_NODES];          // 1 = 算过能不能走，2 = 能走，4 = 触发区，8 = 楼梯，16 = 看不见的触发区（出口）
    int      rgLink[CM_NODES];          // 楼梯：踩上去会被带到哪个格点
    int      rgVia[CM_NODES];           // 从哪个楼梯格点过来的 + 1，0 = 自己走过来的
    BOOL     fLink;                     // 这段路的终点是楼梯，走完楼梯再接着走
@@ -693,6 +697,8 @@ PAL_ClickMovePlan(
    int   iFirst = gpGlobals->g.rgScene[gpGlobals->wNumScene - 1].wEventObjectIndex;
    int   iLast = gpGlobals->g.rgScene[gpGlobals->wNumScene].wEventObjectIndex;
    int   iFace = -1;
+   int   exitNode = -1, exitDist = 160, goalDist = CM_INF;
+   const int detour = g_CM.fHold ? CM_DETOUR_HOLD : CM_DETOUR;
 
    PAL_ClickMovePartyPos(&x0, &y0);
    g_CM.nPath = g_CM.iStep = 0;
@@ -708,8 +714,9 @@ PAL_ClickMovePlan(
    {
       const EVENTOBJECT *p = &gpGlobals->g.lprgEventObject[i];
       int r, gx, gy, dx, dy;
-      BOOL fLink;
+      BOOL fLink, fExit;
       if (!PAL_ClickMoveCanTouch(p)) continue;
+      fExit = (PAL_GetEventObjectSprite((WORD)i + 1) == NULL);     // 看不见的触发区：多半是出口、门口
       r = (p->wTriggerMode - kTriggerTouchNear) * 32 + 16;
       if (abs(p->x - g_CM.tx) + abs(p->y - g_CM.ty) * 2 < r + 16) continue;     // 点的就是它（出口、怪物）
       fLink = !g_CM.fHold && PAL_ClickMoveLinkOffset(p, &dx, &dy);
@@ -728,7 +735,7 @@ PAL_ClickMovePlan(
                   continue;
                }
             }
-            g_CM.rgFlag[gy * CM_W + gx] |= 4;
+            g_CM.rgFlag[gy * CM_W + gx] |= fExit ? (4 | 16) : 4;
          }
       }
    }
@@ -778,12 +785,18 @@ PAL_ClickMovePlan(
          //
          if (!(g_CM.rgFlag[n] & 12) || n == start)
          {
-            int score = d * 4 + cost;
+            int score = d * 4 + cost * detour;
             if (score < best)
             {
                best = score;
+               goalDist = d;
                if (iFace < 0) goal = n;
             }
+         }
+         else if ((g_CM.rgFlag[n] & 16) && d < exitDist)
+         {
+            exitDist = d;
+            exitNode = n;
          }
          if ((g_CM.rgFlag[n] & 8) && n != start)
          {
@@ -824,6 +837,11 @@ PAL_ClickMovePlan(
          }
       }
    }
+
+   //
+   // 点在出口外面（地图边上、门里的黑处）：走不到那儿，但出口明显更近，就是要出去
+   //
+   if (iFace < 0 && g_CM.iObject < 0 && !g_CM.fHold && exitNode >= 0 && exitDist + 32 < goalDist) goal = exitNode;
 
    g_CM.iFace = iFace;
    if (goal < 0) return FALSE;
@@ -981,6 +999,14 @@ PAL_ClickMoveTo(
 }
 
 BOOL
+PAL_ClickMoveOnMap(
+   VOID
+)
+{
+   return g_CM.fMapIdle && !gpGlobals->fInBattle;
+}
+
+BOOL
 PAL_ClickMoveOnLink(
    VOID
 )
@@ -1013,6 +1039,53 @@ PAL_ClickMoveRelease(
    if (g_CM.fHold) PAL_ClickMoveCancel();
 }
 
+static VOID
+PAL_ClickMoveSlide(
+   VOID
+)
+/*++
+  方向键、摇杆、手指拖动走路时撞了墙：地图是斜的，照着屏幕的上下左右推，常常一头顶住就不动了。
+  还按着旁边的方向键，或者推的方向本来就在两个方向中间，就沿着墙往那边走一步。
+  正对着人和物品推（推的就是那个斜方向）不算，免得走到跟前又滑开。
+--*/
+{
+   int x, y, dir = (int)g_InputState.dir, alt = -1, i;
+
+   g_CM.fSlide = FALSE;
+   if (dir == kDirUnknown || gCheat.fNoClip || gpGlobals->fInBattle) return;
+   PAL_ClickMovePartyPos(&x, &y);
+   if (!PAL_CheckObstacleWithRange(PAL_XY(x + g_cmDX[dir] * 16, y + g_cmDY[dir] * 8), TRUE, 0, TRUE)) return;
+
+   if (g_InputState.fSteer)
+   {
+      const float ax = SDL_fabsf(g_InputState.flSteerX), ay = SDL_fabsf(g_InputState.flSteerY);
+      int a = -1, b = -1;
+      if (ay < ax * 0.45f)            // 差不多朝左、朝右
+      {
+         a = (g_InputState.flSteerX > 0) ? kDirNorth : kDirWest;
+         b = (g_InputState.flSteerX > 0) ? kDirEast : kDirSouth;
+      }
+      else if (ax < ay * 0.45f)       // 差不多朝上、朝下
+      {
+         a = (g_InputState.flSteerY > 0) ? kDirSouth : kDirWest;
+         b = (g_InputState.flSteerY > 0) ? kDirEast : kDirNorth;
+      }
+      if (dir == a) alt = b;
+      else if (dir == b) alt = a;
+   }
+   else
+   {
+      for (i = 1; i < 4; i += 2)      // 旁边两个方向（不是反方向）里还按着的
+      {
+         if (g_InputState.dwKeyOrder[(dir + i) % 4] != 0) alt = (dir + i) % 4;
+      }
+   }
+   if (alt < 0 || PAL_CheckObstacleWithRange(PAL_XY(x + g_cmDX[alt] * 16, y + g_cmDY[alt] * 8), TRUE, 0, TRUE)) return;
+   g_CM.fSlide = TRUE;
+   g_CM.dirSlide = (PALDIRECTION)dir;
+   g_InputState.dir = (PALDIRECTION)alt;
+}
+
 VOID
 PAL_ClickMoveFrame(
    VOID
@@ -1024,7 +1097,11 @@ PAL_ClickMoveFrame(
    int x, y, dir;
 
    g_CM.fAuto = FALSE;
-   if (!g_CM.fActive) return;
+   if (!g_CM.fActive)
+   {
+      PAL_ClickMoveSlide();
+      return;
+   }
 
    PAL_ClickMovePartyPos(&x, &y);
    if (g_InputState.dir != kDirUnknown || g_InputState.dwKeyPress != 0 || gpGlobals->fEnteringScene ||
@@ -1040,13 +1117,25 @@ PAL_ClickMoveFrame(
       g_CM.ty = (int)(g_CM.fy * g_iCanvasH) - g_iSafeY + PAL_Y(gpGlobals->viewport);
       if (abs(g_CM.tx - x) + abs(g_CM.ty - y) * 2 < 24 || !PAL_ClickMovePlan() || g_CM.nPath == 0) return;
       //
-      // 光标跟着镜头走，每一帧都是新路：先走这条路上步数最多的方向，不然会一直在走最短的那一段
+      // 光标跟着镜头走，每一帧都是新路：能先走步数最多的方向就先走它，不然会一直在走最短的那一段。
+      // 换了顺序整条路也得走得通才换，不然走一步又得退回来，在拐角来回抖
       //
       {
-         int n[4] = { 0, 0, 0, 0 }, i, k = 0;
+         int  n[4] = { 0, 0, 0, 0 }, i, j, k = 0, cx = x, cy = y;
+         BOOL fFree = TRUE;
          for (i = 0; i < g_CM.nPath; i++) n[g_CM.rgPath[i]]++;
          for (i = 1; i < 4; i++) if (n[i] > n[k]) k = i;
-         if (!PAL_CheckObstacleWithRange(PAL_XY(x + g_cmDX[k] * 16, y + g_cmDY[k] * 8), TRUE, 0, TRUE)) g_CM.rgPath[0] = (BYTE)k;
+         for (i = 0; i < 4 && fFree; i++)
+         {
+            int dir = (k + i) % 4;
+            for (j = 0; j < n[dir] && fFree; j++)
+            {
+               cx += g_cmDX[dir] * 16;
+               cy += g_cmDY[dir] * 8;
+               fFree = gCheat.fNoClip || !PAL_CheckObstacleWithRange(PAL_XY(cx, cy), TRUE, 0, TRUE);
+            }
+         }
+         if (fFree) g_CM.rgPath[0] = (BYTE)k;
       }
    }
    else if (g_CM.iObject >= 0)
@@ -1117,6 +1206,11 @@ PAL_ClickMoveFrameEnd(
   逻辑帧画完：松开自动走按的方向（玩家自己按着方向键的不动）。
 --*/
 {
+   if (g_CM.fSlide)
+   {
+      g_CM.fSlide = FALSE;
+      if (g_InputState.dir != kDirUnknown) g_InputState.dir = g_CM.dirSlide;      // 期间松开了就不还原
+   }
    if (g_CM.fAuto)
    {
       g_CM.fAuto = FALSE;

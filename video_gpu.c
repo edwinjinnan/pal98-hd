@@ -224,6 +224,7 @@ static SDL_GPUTexture *VIDEO_GPU_CreateTexture(SDL_GPUTextureFormat format, SDL_
    Uint32 uiWidth, Uint32 uiHeight);
 
 #include "video_gpu_hd_shaders.h"
+#include "video_gpu_upscale_shaders.h"
 #include "video_gpu_hd.inc"
 
 static SDL_GPUCommandBuffer *
@@ -1168,7 +1169,7 @@ VIDEO_GPU_AddInstance(
       memcpy(pHD, pInstance, offsetof(GPUHDINSTANCE, hd));
       gHD.rgSub[gGPU.nInstances - 1][0] = (Sint8)gHD.iSubX;
       gHD.rgSub[gGPU.nInstances - 1][1] = (Sint8)gHD.iSubY;
-      pHD->hd = gHD.fPending ? gHD.bPending : 0;
+      pHD->hd = gHD.fPending ? (Uint8)(gHD.bPending | (gHD.bPending == 1 && gHD.fPendingSoft ? 64 : 0)) : 0;
       pHD->hdX = gHD.fPending ? gHD.wPendingX : 0;
       pHD->hdY = gHD.fPending ? gHD.wPendingY : 0;
       pHD->padX = fPad ? gHD.wPendingPadX : 0;
@@ -2767,6 +2768,10 @@ VIDEO_GPU_Display(
    if (VIDEO_GPU_HDDrawCRT(pCommands, pSwapchain, &viewport, pImage, uiImageWidth, uiImageHeight))
    {
       // 复古 CRT 滤镜已画好
+   }
+   else if (VIDEO_GPU_HDUpscale(pCommands, pSwapchain, &viewport, pImage, uiImageWidth, uiImageHeight))
+   {
+      // 高清画面按屏幕的物理像素重建好了
    }
    else if (gGPU.iFilter != kFilterNone)
    {

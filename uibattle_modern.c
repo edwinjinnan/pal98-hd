@@ -228,7 +228,7 @@ PAL_ModernBattleTouch(
 --*/
 {
 	g_iModernSel = row;                          // 点一下就选中并确认
-	g_InputState.dwKeyPress |= kKeySearch;
+	g_InputState.dwKeyPress |= PAL_TouchKey();
 }
 
 INT
@@ -837,7 +837,8 @@ static struct
 	int    x, y, w, h, arg;
 	VOID (*fn)(int);
 } g_Tgt[MAX_TOUCH_TARGETS];
-static int g_nTgt = 0;
+static int    g_nTgt = 0;
+static Uint64 g_qwTouchClick = 0;        // 上次点中的时刻
 
 VOID
 PAL_TouchTargetsClear(
@@ -866,7 +867,24 @@ PAL_TouchTargetAdd(
 	g_nTgt++;
 }
 
-static int g_iTargetPick = -1;
+static int  g_iTargetPick = -1;
+static BOOL g_fTouchHover = FALSE;       // 最近一次回调是鼠标移过，不是点
+
+DWORD
+PAL_TouchKey(
+	VOID
+)
+{
+	return g_fTouchHover ? 0 : kKeySearch;
+}
+
+BOOL
+PAL_TouchTargetsShown(
+	VOID
+)
+{
+	return g_nTgt > 0;
+}
 
 VOID
 PAL_TouchTargetPick(
@@ -902,11 +920,45 @@ PAL_TouchHitTest(
 	{
 		if (x >= g_Tgt[i].x && x < g_Tgt[i].x + g_Tgt[i].w && y >= g_Tgt[i].y && y < g_Tgt[i].y + g_Tgt[i].h)
 		{
+			g_iListTouch = g_iTargetPick = -1;     // 之前移过还没取走的不算数
+			g_fTouchHover = FALSE;
+			g_qwTouchClick = SDL_GetTicks();
 			g_Tgt[i].fn(g_Tgt[i].arg);
 			return TRUE;
 		}
 	}
 	return FALSE;
+}
+
+VOID
+PAL_TouchHover(
+	float nx,
+	float ny
+)
+/*++
+  鼠标移过（没按键）：换到另一项上时调它的回调，但 PAL_TouchKey 返回 0，只移高亮、不确认。
+--*/
+{
+	static VOID (*s_fn)(int) = NULL;
+	static int    s_arg = -1;
+	int           x, y, i;
+
+	if (SDL_GetTicks() - g_qwTouchClick < 150) return;      // 刚点过：等菜单把那一下处理完
+	VIDEO_HDUI_FromWindow(nx, ny, &x, &y);
+	for (i = g_nTgt - 1; i >= 0; i--)
+	{
+		if (x >= g_Tgt[i].x && x < g_Tgt[i].x + g_Tgt[i].w && y >= g_Tgt[i].y && y < g_Tgt[i].y + g_Tgt[i].h) break;
+	}
+	if (i < 0)
+	{
+		if (g_nTgt > 0) s_fn = NULL;
+		return;
+	}
+	if (g_Tgt[i].fn == s_fn && g_Tgt[i].arg == s_arg) return;
+	s_fn = g_Tgt[i].fn;
+	s_arg = g_Tgt[i].arg;
+	g_fTouchHover = TRUE;
+	s_fn(s_arg);
 }
 
 

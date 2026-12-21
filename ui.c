@@ -541,7 +541,10 @@ PAL_ReadMenu(
                (*lpfnMenuItemChanged)(rgMenuItem[wCurrentItem].wValue);
             }
          }
-         g_InputState.dwKeyPress = (g_InputState.dwKeyPress & ~(kKeyUp | kKeyDown | kKeyLeft | kKeyRight)) | kKeySearch;
+         if (PAL_TouchKey())
+         {
+            g_InputState.dwKeyPress = (g_InputState.dwKeyPress & ~(kKeyUp | kKeyDown | kKeyLeft | kKeyRight)) | kKeySearch;
+         }
          g_iMenuTouchIdx = -1;
       }
 
@@ -685,6 +688,7 @@ PAL_ReadMenu(
             PAL_DrawText(PAL_GetWord(rgMenuItem[wCurrentItem].wNumWord),
                rgMenuItem[wCurrentItem].pos, MENUITEM_COLOR_CONFIRMED, FALSE, TRUE, FALSE);
 
+            PAL_TouchTargetsClear();       // 这个菜单不再收点击，接下来的画面要是没有可点的项，点哪都算确认
             return rgMenuItem[wCurrentItem].wValue;
          }
       }
@@ -695,6 +699,7 @@ PAL_ReadMenu(
       SDL_Delay(50);
    }
 
+   PAL_TouchTargetsClear();
    return MENUITEM_VALUE_CANCELLED;
 }
 
@@ -732,6 +737,24 @@ PAL_DrawNumber(
    UINT          nActualLength, i;
    int           x, y;
    LPCBITMAPRLE  rglpBitmap[10];
+#if defined(PAL_HD_DIGITS) && PAL_HD_DIGITS
+   static UINT   s_uRegistered = 0;      // 每个颜色、每个数字登记一次高清版
+#endif
+
+#if defined(PAL_HD_DIGITS) && PAL_HD_DIGITS
+   {
+      //
+      // 羊皮纸框里（金钱、存档次数、道具数量）用墨色，米黄色的数字在纸上看不清
+      //
+      BYTE bText = MENUITEM_COLOR;
+      BOOL fShadow = FALSE;
+      if (color != kNumColorInk && PAL_ModernInkText(PAL_X(pos), PAL_Y(pos), &bText, &fShadow)) color = kNumColorInk;
+   }
+   if (s_uRegistered == 0)
+   {
+      VIDEO_HD_RegisterDigitRLE(PAL_SpriteGetFrame(gpSpriteUI, SPRITENUM_SLASH), PAL_ModernDigitRLE(10));
+   }
+#endif
 
    //
    // Get the bitmaps. Blue starts from 29, Cyan from 56, Yellow from 19.
@@ -741,6 +764,13 @@ PAL_DrawNumber(
    for (i = 0; i < 10; i++)
    {
       rglpBitmap[i] = (color == kNumColorInk) ? PAL_ModernDigitRLE(i) : PAL_SpriteGetFrame(gpSpriteUI, (UINT)x + i);
+#if defined(PAL_HD_DIGITS) && PAL_HD_DIGITS
+      if (color != kNumColorInk && !(s_uRegistered & (1u << ((UINT)color * 10 + i))))
+      {
+         s_uRegistered |= 1u << ((UINT)color * 10 + i);
+         VIDEO_HD_RegisterDigitRLE(rglpBitmap[i], PAL_ModernDigitRLE(i));
+      }
+#endif
    }
 
    i = iNum;

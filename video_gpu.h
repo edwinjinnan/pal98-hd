@@ -296,6 +296,7 @@ BOOL VIDEO_HDUI_ImageFile(const char *pszName, int x, int y, int w, int h);
 BOOL VIDEO_HDUI_Panel(int x, int y, int w, int h, int c);
 BOOL VIDEO_HDUI_Bar(int x, int y, int w, int h, int num, int den, const char *pszFill);
 BOOL VIDEO_HD_RegisterPanelRLE(LPCBITMAPRLE lpBitmapRLE);
+VOID VIDEO_HD_RegisterDigitRLE(LPCBITMAPRLE lpBitmapRLE, LPCBITMAPRLE lpInkRLE);     // 彩色数字：用墨色高清数字换色
 BOOL VIDEO_HDUI_FaceRLE(LPCBITMAPRLE lpBitmapRLE, int cx, int bottom, int h);
 VOID VIDEO_HDUI_SetOverlay(BOOL fOn);
 VOID VIDEO_HDUI_SetBottom(BOOL fBottom);
@@ -370,6 +371,7 @@ PAL_C_LINKAGE_END
 #define VIDEO_HDUI_Panel(x, y, w, h, c)       FALSE
 #define VIDEO_HDUI_Bar(x, y, w, h, n, d, f)   FALSE
 #define VIDEO_HD_RegisterPanelRLE(p)          FALSE
+#define VIDEO_HD_RegisterDigitRLE(p, q)       ((void)0)
 #define VIDEO_HDUI_FaceRLE(p, cx, b, h)       FALSE
 #define VIDEO_HDUI_SetOverlay(f)              ((void)0)
 #define VIDEO_HDUI_SetBottom(f)               ((void)0)

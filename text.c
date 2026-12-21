@@ -1427,6 +1427,8 @@ PAL_DialogWaitForKeyWithMaximumSeconds(
    int         i;
    uint32_t    dwBeginningTicks = SDL_GetTicks();
 
+   PAL_TouchTargetsClear();       // 等「下一句」时没有可点的项：点哪都是下一句
+
    //
    // get the current palette
    //
