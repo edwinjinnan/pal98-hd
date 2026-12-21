@@ -266,6 +266,11 @@ BOOL VIDEO_HD_Available(VOID);
 VOID VIDEO_HD_SetShown(BOOL fShown);
 INT VIDEO_HD_FX(VOID);
 VOID VIDEO_HD_SetFX(INT iLevel);
+BOOL VIDEO_HD_DOF(VOID);
+VOID VIDEO_HD_SetDOF(BOOL fOn);
+INT VIDEO_HD_Scale(VOID);
+VOID VIDEO_HD_SetSubpixel(INT x, INT y);
+VOID VIDEO_HD_SetCameraSubpixel(INT x, INT y);
 VOID VIDEO_HD_Shake(float fStrength);
 VOID VIDEO_HD_Impact(float fStrength, INT iHitStopMS);
 BOOL VIDEO_HD_ShakeActive(VOID);
@@ -335,6 +340,11 @@ PAL_C_LINKAGE_END
 #define VIDEO_HD_SetShown(f)                  ((void)0)
 #define VIDEO_HD_FX()                         0
 #define VIDEO_HD_SetFX(l)                     ((void)0)
+#define VIDEO_HD_DOF()                        FALSE
+#define VIDEO_HD_SetDOF(f)                    ((void)0)
+#define VIDEO_HD_Scale()                      1
+#define VIDEO_HD_SetSubpixel(x, y)            ((void)0)
+#define VIDEO_HD_SetCameraSubpixel(x, y)      ((void)0)
 #define VIDEO_HD_Shake(f)                     ((void)0)
 #define VIDEO_HD_Impact(f, ms)                ((void)0)
 #define VIDEO_HD_ShakeActive()                FALSE

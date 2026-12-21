@@ -51,6 +51,51 @@ PAL_Search(
    VOID
 );
 
+//
+// 点击走路（PAL_CLICK_MOVE 的平台）
+//
+BOOL
+PAL_ClickMoveTo(
+   float    fx,
+   float    fy,
+   BOOL     fHold
+);
+
+BOOL
+PAL_ClickMoveOnLink(
+   VOID
+);
+
+VOID
+PAL_ClickMoveResume(
+   VOID
+);
+
+VOID
+PAL_ClickMoveRelease(
+   VOID
+);
+
+VOID
+PAL_ClickMoveCancel(
+   VOID
+);
+
+VOID
+PAL_ClickMoveSetIdle(
+   BOOL     fIdle
+);
+
+VOID
+PAL_ClickMoveFrame(
+   VOID
+);
+
+VOID
+PAL_ClickMoveFrameEnd(
+   VOID
+);
+
 VOID
 PAL_StartFrame(
    VOID

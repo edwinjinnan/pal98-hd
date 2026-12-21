@@ -12,6 +12,7 @@ import { common } from '@kit.AbilityKit';
 import { picker, fileIo as fs } from '@kit.CoreFileKit';
 import { window } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
+import { KeyCode } from '@kit.InputKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import pal from 'libpalinstall.so';
 
@@ -389,5 +390,13 @@ struct Index {
     .width('100%')
     .height('100%')
     .backgroundColor(Color.Black)
+    // Esc 在游戏里是菜单 / 返回：照常交给引擎，但告诉系统已经处理，不然电脑上系统会顺手把全屏退成小窗
+    .onKeyEventDispatch((e: KeyEvent): boolean => {
+      if (this.phase !== 'game') {
+        return false;
+      }
+      const used = this.getUIContext().dispatchKeyEvent('SDL_XComponent', e);
+      return used || e.keyCode === KeyCode.KEYCODE_ESCAPE;
+    })
   }
 }

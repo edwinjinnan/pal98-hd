@@ -61,6 +61,9 @@ HD_ImageLoad(
 #define HD_CHUNK_SLOTS_X 8             // 整景图块纹理：8×4 个 512 见方的槽（4096×2048），按最久没用的换
 #define HD_CHUNK_SLOTS_Y 4
 #define HD_CHUNK_SLOTS  (HD_CHUNK_SLOTS_X * HD_CHUNK_SLOTS_Y)
+#define HD_GSLOTS_X     8                // 法线深度块纹理：8×3 个槽（4096×1536），一屏最多用 6×4 块
+#define HD_GSLOTS_Y     3
+#define HD_GSLOTS       (HD_GSLOTS_X * HD_GSLOTS_Y)
 #define HD_MAP_W        (64 * 32 + 16)
 #define HD_MAP_H        (128 * 16 + 8)
 #define HD_RETRY_MS     2000            // 高清图读失败后隔多久再试（2026-12-14：原来一次失败就整张图 / 整局退回原版）
@@ -139,6 +142,7 @@ static struct
    SDL_GPUGraphicsPipeline *pPresentPipeline;
    SDL_GPUGraphicsPipeline *pCRTPipeline;      // 复古 CRT 滤镜（画到窗口时套上），第一次用到时建
    BOOL                     fCRT;
+   BOOL                     fDOF;            // 景深（离主角远的地方虚化），「画面设置」里开关
    INT                      iFX;             // 特效强度：0 关、1 标准、2 强（系统菜单「画面设置」）
    float                    fTrauma;         // 震屏能量 0..1，按时间衰减；偏移量 ∝ 能量
    Uint64                   qwShakeTick;     // 上次算震屏的时刻（毫秒）
@@ -156,6 +160,7 @@ static struct
    BOOL                     fAutoPack;       // 没设环境变量、自动找到了 hd2d 美术包（手机 / 平板）
    SDL_GPUTexture          *pAtlas;          // RGBA8 高清图集（精灵、字、填充地块；地图整景图不进这里）
    SDL_GPUTexture          *pChunkTex;       // 地图整景图块（HD_CHUNK_SLOTS 个槽，2026-12-14）
+   SDL_GPUTexture          *pGChunkTex;      // 法线深度块（HD_GSLOTS 个槽，2026-12-21）
    SDL_GPUTexture          *pScratch;        // RGBA8 高清副本的拷贝（阴影、水波读它）
    SDL_GPUTexture          *pIndex;          // 玩家看到的画面的高清副本（对应 pIndexTexture）
    SDL_GPUTexture          *pScreen;         // 最终合成结果
@@ -164,6 +169,8 @@ static struct
    SDL_GPUBuffer           *pVertexBuffer;
    Uint32                   uiVertexOffset;
    GPUHDINSTANCE           *pInstances;
+   Sint8                    rgSub[MAX_INSTANCES][2];   // 每个实例在高清层上再挪这么多高清像素（-(倍数-1)..0），地图插帧用
+   int                      iSubX, iSubY;              // 之后加进来的实例用的偏移（VIDEO_HD_SetSubpixel）
 
    // 下一个实例用的高清图（DrawRLE 设好，AddInstance 取走）
    BOOL                     fPending;
@@ -226,8 +233,10 @@ static struct
       float   ambient[3], keyDir[3], keyStrength, dof, bloom;
    } cfg[2];                       // [0] 白天，[1] 夜里（跟随游戏的夜晚调色板）
    int           lastVx, lastVy, gbufMap, gbufVx, gbufVy;
+   int           subX, subY, gbufSubX, gbufSubY;       // 镜头不足一个原版像素的部分（高清像素，0..倍数-1）
    BOOL          fSceneValid;
-   BYTE         *pGBufCPU;         // 当前视口的法线深度（CPU 副本，取焦点深度用）
+   int           rgGSlotChunk[HD_GSLOTS];     // 法线深度块纹理每个槽装的块号，-1 = 空
+   Uint32        rgGSlotUse[HD_GSLOTS];
 } gHDMap = { -1, NULL, 0, NULL, 0, 0, -1 };
 
 #define HD_GLYPH_KEYS  0x20000
@@ -856,6 +865,10 @@ VIDEO_GPU_HDMapUnload(
    gHDMap.fLit = FALSE;
    gHDMap.cfg[0].nLights = gHDMap.cfg[1].nLights = 0;
    gHDMap.gbufMap = -1;
+   for (i = 0; i < HD_GSLOTS; i++)
+   {
+      gHDMap.rgGSlotChunk[i] = -1;
+   }
    SDL_free(gHDMap.ppChunks);
    SDL_free(gHDMap.pExists);
    SDL_free(gHDMap.pSlot);
@@ -1794,70 +1807,127 @@ VIDEO_GPU_HDMapGChunk(
    return gHDMap.ppG[i];
 }
 
+static int
+VIDEO_GPU_HDGChunkSlot(
+   int cx,
+   int cy
+)
+/*++
+  法线深度块 (cx, cy) 在法线深度块纹理里的槽，不在就上传（换掉最久没用的）；没有这块返回 -1。
+--*/
+{
+   int          i = cy * gHDMap.cols + cx, k, best = 0;
+   SDL_Surface *p;
+
+   if (cx < 0 || cy < 0 || cx >= gHDMap.cols || cy >= gHDMap.rows)
+   {
+      return -1;
+   }
+   for (k = 0; k < HD_GSLOTS; k++)
+   {
+      if (gHDMap.rgGSlotChunk[k] == i)
+      {
+         gHDMap.rgGSlotUse[k] = ++gHDMap.dwUse;
+         return k;
+      }
+   }
+   p = VIDEO_GPU_HDMapGChunk(cx, cy);
+   if (p == NULL)
+   {
+      return -1;
+   }
+   for (k = 0; k < HD_GSLOTS && gHDMap.rgGSlotChunk[best] >= 0; k++)
+   {
+      if (gHDMap.rgGSlotChunk[k] < 0 || gHDMap.rgGSlotUse[k] < gHDMap.rgGSlotUse[best])
+      {
+         best = k;
+      }
+   }
+   if (!VIDEO_GPU_HDUpload(gHD.pGChunkTex, p, (best % HD_GSLOTS_X) * HD_CHUNK, (best / HD_GSLOTS_X) * HD_CHUNK))
+   {
+      return -1;
+   }
+   gHDMap.rgGSlotChunk[best] = i;
+   gHDMap.rgGSlotUse[best] = ++gHDMap.dwUse;
+   return best;
+}
+
 static BOOL
 VIDEO_GPU_HDUpdateGBuf(
    VOID
 )
 /*++
-  当前视口的法线深度：视口或地图变了才从块里重新拼一张、上传。返回这一帧能否打光。
+  当前视口的法线深度：视口或地图变了才重新拼一张。返回这一帧能否打光。
+  2026-12-21：块先传到显存里，每帧只在显存里拷；原来每帧在内存里拼一整张（四百万字节以上）再上传，大屏上走路跟不上刷新。
 --*/
 {
-   int          s = gHD.iScale, w = SCREEN_WIDTH * s, h = SCREEN_HEIGHT * s;
-   int          X0, Y0, cx, cy;
-   SDL_Surface *pFrame;
+   int                    s = gHD.iScale, w = SCREEN_WIDTH * s, h = SCREEN_HEIGHT * s;
+   int                    X0, Y0, cx, cy, n = 0, i;
+   struct { int slot; SDL_Rect r; int x, y; } rgCopy[HD_GSLOTS];
+   SDL_GPUColorTargetInfo target;
+   SDL_GPUCopyPass       *pCopyPass;
 
    if (!gHDMap.fLit || !gHDMap.fSceneValid || gHD.pGBuf == NULL || (gpGlobals != NULL && gpGlobals->fInBattle))
    {
       return FALSE;
    }
-   if (gHDMap.gbufMap == gHDMap.iLoaded && gHDMap.gbufVx == gHDMap.lastVx && gHDMap.gbufVy == gHDMap.lastVy)
+   if (gHDMap.gbufMap == gHDMap.iLoaded && gHDMap.gbufVx == gHDMap.lastVx && gHDMap.gbufVy == gHDMap.lastVy &&
+       gHDMap.gbufSubX == gHDMap.subX && gHDMap.gbufSubY == gHDMap.subY)
    {
       return TRUE;
    }
-   pFrame = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32);
-   if (pFrame == NULL)
-   {
-      return FALSE;
-   }
-   SDL_FillSurfaceRect(pFrame, NULL, SDL_MapSurfaceRGBA(pFrame, 128, 128, 255, 0));
-   X0 = gHDMap.lastVx * s;
-   Y0 = gHDMap.lastVy * s;
+   X0 = gHDMap.lastVx * s + gHDMap.subX;
+   Y0 = gHDMap.lastVy * s + gHDMap.subY;
    for (cy = SDL_max(0, Y0) / HD_CHUNK; cy <= (Y0 + h - 1) / HD_CHUNK; cy++)
    {
-      for (cx = SDL_max(0, X0) / HD_CHUNK; cx <= (X0 + w - 1) / HD_CHUNK; cx++)
+      for (cx = SDL_max(0, X0) / HD_CHUNK; cx <= (X0 + w - 1) / HD_CHUNK && n < HD_GSLOTS; cx++)
       {
-         SDL_Surface *pChunk = VIDEO_GPU_HDMapGChunk(cx, cy);
-         SDL_Rect     src, dst;
-         if (pChunk == NULL)
+         int slot = VIDEO_GPU_HDGChunkSlot(cx, cy);
+         int l = SDL_max(X0, cx * HD_CHUNK), t = SDL_max(Y0, cy * HD_CHUNK);
+         if (slot < 0)
          {
             continue;
          }
-         src.x = SDL_max(X0, cx * HD_CHUNK) - cx * HD_CHUNK;
-         src.y = SDL_max(Y0, cy * HD_CHUNK) - cy * HD_CHUNK;
-         src.w = SDL_min(X0 + w, (cx + 1) * HD_CHUNK) - SDL_max(X0, cx * HD_CHUNK);
-         src.h = SDL_min(Y0 + h, (cy + 1) * HD_CHUNK) - SDL_max(Y0, cy * HD_CHUNK);
-         dst.x = SDL_max(X0, cx * HD_CHUNK) - X0;
-         dst.y = SDL_max(Y0, cy * HD_CHUNK) - Y0;
-         dst.w = src.w;
-         dst.h = src.h;
-         SDL_BlitSurface(pChunk, &src, pFrame, &dst);
+         rgCopy[n].slot = slot;
+         rgCopy[n].r.x = l - cx * HD_CHUNK;
+         rgCopy[n].r.y = t - cy * HD_CHUNK;
+         rgCopy[n].r.w = SDL_min(X0 + w, (cx + 1) * HD_CHUNK) - l;
+         rgCopy[n].r.h = SDL_min(Y0 + h, (cy + 1) * HD_CHUNK) - t;
+         rgCopy[n].x = l - X0;
+         rgCopy[n].y = t - Y0;
+         n++;
       }
    }
-   VIDEO_GPU_HDUpload(gHD.pGBuf, pFrame, 0, 0);
-   SDL_free(gHDMap.pGBufCPU);
-   gHDMap.pGBufCPU = (BYTE *)SDL_malloc(w * h * 4);
-   if (gHDMap.pGBufCPU != NULL)
+
+   SDL_zero(target);
+   target.texture = gHD.pGBuf;
+   target.clear_color.r = target.clear_color.g = 128.0f / 255.0f;   // 没有法线深度的地方：朝向观众，深度 0
+   target.clear_color.b = 1.0f;
+   target.load_op = SDL_GPU_LOADOP_CLEAR;
+   target.store_op = SDL_GPU_STOREOP_STORE;
+   SDL_EndGPURenderPass(SDL_BeginGPURenderPass(VIDEO_GPU_Commands(), &target, 1, NULL));
+
+   pCopyPass = SDL_BeginGPUCopyPass(VIDEO_GPU_Commands());
+   for (i = 0; i < n; i++)
    {
-      int y;
-      for (y = 0; y < h; y++)
-      {
-         memcpy(gHDMap.pGBufCPU + y * w * 4, (BYTE *)pFrame->pixels + y * pFrame->pitch, w * 4);
-      }
+      SDL_GPUTextureLocation source, destination;
+      SDL_zero(source);
+      source.texture = gHD.pGChunkTex;
+      source.x = (rgCopy[i].slot % HD_GSLOTS_X) * HD_CHUNK + rgCopy[i].r.x;
+      source.y = (rgCopy[i].slot / HD_GSLOTS_X) * HD_CHUNK + rgCopy[i].r.y;
+      SDL_zero(destination);
+      destination.texture = gHD.pGBuf;
+      destination.x = rgCopy[i].x;
+      destination.y = rgCopy[i].y;
+      SDL_CopyGPUTextureToTexture(pCopyPass, &source, &destination, rgCopy[i].r.w, rgCopy[i].r.h, 1, false);
    }
-   SDL_DestroySurface(pFrame);
+   SDL_EndGPUCopyPass(pCopyPass);
+
    gHDMap.gbufMap = gHDMap.iLoaded;
    gHDMap.gbufVx = gHDMap.lastVx;
    gHDMap.gbufVy = gHDMap.lastVy;
+   gHDMap.gbufSubX = gHDMap.subX;
+   gHDMap.gbufSubY = gHDMap.subY;
    return TRUE;
 }
 
@@ -1870,6 +1940,7 @@ VIDEO_GPU_HDFillLightParams(
 --*/
 {
    int   s = gHD.iScale, i;
+   float vx = gHDMap.lastVx + (float)gHDMap.subX / s, vy = gHDMap.lastVy + (float)gHDMap.subY / s;   // 镜头（带小数）
    static int iFixedTime = -2;   // SDLPAL_HD_TIME=<毫秒>：灯光动画时间钉死，自动截图逐像素对比用
    float t;
    BOOL  fNight = gHD.fNight || (gpGlobals != NULL && gpGlobals->fNightPalette);
@@ -1885,13 +1956,19 @@ VIDEO_GPU_HDFillLightParams(
    p->light = 1;
    p->nlights = 0;
    p->focus[0] = 0.5f;
-   if (gHDMap.pGBufCPU != NULL && gpGlobals != NULL)
+   if (gHD.fDOF && gpGlobals != NULL)
    {
-      int fx = SDL_clamp((int)gpGlobals->rgParty[0].x + g_iSafeX, 0, SCREEN_WIDTH - 1) * s;   // 主角是安全区坐标
-      int fy = SDL_clamp((int)gpGlobals->rgParty[0].y + 4 + g_iSafeY, 0, SCREEN_HEIGHT - 1) * s;
-      p->focus[0] = gHDMap.pGBufCPU[(fy * SCREEN_WIDTH * s + fx) * 4 + 3] / 255.0f;
+      // 主角脚下的深度，直接到法线深度块里取（主角是安全区坐标，换成地图上的高清像素）
+      int fx = (int)(gHDMap.lastVx + SDL_clamp((int)gpGlobals->rgParty[0].x + g_iSafeX, 0, SCREEN_WIDTH - 1)) * s + gHDMap.subX;
+      int fy = (int)(gHDMap.lastVy + SDL_clamp((int)gpGlobals->rgParty[0].y + 4 + g_iSafeY, 0, SCREEN_HEIGHT - 1)) * s + gHDMap.subY;
+      SDL_Surface *pG = (fx >= 0 && fy >= 0) ? VIDEO_GPU_HDMapGChunk(fx / HD_CHUNK, fy / HD_CHUNK) : NULL;
+      p->focus[0] = 0.0f;
+      if (pG != NULL && fx % HD_CHUNK < pG->w && fy % HD_CHUNK < pG->h)
+      {
+         p->focus[0] = ((const BYTE *)pG->pixels)[(fy % HD_CHUNK) * pG->pitch + (fx % HD_CHUNK) * 4 + 3] / 255.0f;
+      }
    }
-   p->focus[1] = c->dof;
+   p->focus[1] = gHD.fDOF ? c->dof : 0.0f;
    p->focus[2] = c->bloom;
    p->focus[3] = t;
    p->ambient[0] = c->ambient[0];
@@ -1937,8 +2014,8 @@ VIDEO_GPU_HDFillLightParams(
       for (i = 0; i < nL; i++)
       {
       const HDLIGHT *L = &c->rgLights[pickL[i]];
-      p->lightPos[i][0] = (L->x - gHDMap.lastVx) * s;
-      p->lightPos[i][1] = (L->y - gHDMap.lastVy) * s;
+      p->lightPos[i][0] = (L->x - vx) * s;
+      p->lightPos[i][1] = (L->y - vy) * s;
       p->lightPos[i][2] = L->z * s;
       p->lightPos[i][3] = L->radius * s;
       p->lightCol[i][0] = L->r;
@@ -1949,15 +2026,15 @@ VIDEO_GPU_HDFillLightParams(
    for (i = 0; i < nS; i++)
    {
       const float *v = c->rgShaft[pickS[i]];
-      p->shaftA[i][0] = (v[0] - gHDMap.lastVx) * s; p->shaftA[i][1] = (v[1] - gHDMap.lastVy) * s;
-      p->shaftA[i][2] = (v[2] - gHDMap.lastVx) * s; p->shaftA[i][3] = (v[3] - gHDMap.lastVy) * s;
+      p->shaftA[i][0] = (v[0] - vx) * s; p->shaftA[i][1] = (v[1] - vy) * s;
+      p->shaftA[i][2] = (v[2] - vx) * s; p->shaftA[i][3] = (v[3] - vy) * s;
       p->shaftB[i][0] = v[4] * s; p->shaftB[i][1] = v[5] * s;
       p->shaftC[i][0] = v[6]; p->shaftC[i][1] = v[7]; p->shaftC[i][2] = v[8];
    }
    for (i = 0; i < nP; i++)
    {
       const float *v = c->rgPatch[pickP[i]];
-      p->patchO[i][0] = (v[0] - gHDMap.lastVx) * s; p->patchO[i][1] = (v[1] - gHDMap.lastVy) * s;
+      p->patchO[i][0] = (v[0] - vx) * s; p->patchO[i][1] = (v[1] - vy) * s;
       p->patchO[i][2] = v[6]; p->patchO[i][3] = v[7];
       p->patchUV[i][0] = v[2] * s; p->patchUV[i][1] = v[3] * s; p->patchUV[i][2] = v[4] * s; p->patchUV[i][3] = v[5] * s;
       p->patchC[i][0] = v[8]; p->patchC[i][1] = v[9]; p->patchC[i][2] = v[10];
@@ -2112,7 +2189,7 @@ VIDEO_HD_LoadSettings(
    VOID
 )
 /*++
-  读玩家上次的画面设置（存档目录下 hd_settings.txt，一行一项 hd= crt= fx=）。没有就用默认：高清开、滤镜关、特效标准。
+  读玩家上次的画面设置（存档目录下 hd_settings.txt，一行一项 hd= crt= fx= dof=）。没有就用默认：高清开、滤镜关、特效标准、景深按平台（PAL_HD_DOF_DEFAULT）。
 --*/
 {
    char  szPath[PAL_MAX_PATH], szLine[64];
@@ -2125,6 +2202,7 @@ VIDEO_HD_LoadSettings(
    {
       if (SDL_strncmp(szLine, "hd=", 3) == 0) gHD.fHidden = (SDL_atoi(szLine + 3) == 0);
       else if (SDL_strncmp(szLine, "crt=", 4) == 0) gHD.fCRT = (SDL_atoi(szLine + 4) != 0);
+      else if (SDL_strncmp(szLine, "dof=", 4) == 0) gHD.fDOF = (SDL_atoi(szLine + 4) != 0);
       else if (SDL_strncmp(szLine, "fx=", 3) == 0) gHD.iFX = SDL_clamp(SDL_atoi(szLine + 3), 0, 2);
    }
    fclose(fp);
@@ -2143,7 +2221,7 @@ VIDEO_HD_SaveSettings(
    VIDEO_HD_SettingsPath(szPath, sizeof(szPath));
    fp = fopen(szPath, "w");
    if (fp == NULL) return;
-   fprintf(fp, "hd=%d\ncrt=%d\nfx=%d\n", gHD.fHidden ? 0 : 1, gHD.fCRT ? 1 : 0, gHD.iFX);
+   fprintf(fp, "hd=%d\ncrt=%d\nfx=%d\ndof=%d\n", gHD.fHidden ? 0 : 1, gHD.fCRT ? 1 : 0, gHD.iFX, gHD.fDOF ? 1 : 0);
    fclose(fp);
 }
 
@@ -2912,7 +2990,33 @@ VIDEO_GPU_HDDrawBatch(
       SDL_BindGPUGraphicsPipeline(pPass, gHD.pSpritePipeline);
       SDL_BindGPUVertexBuffers(pPass, 0, &vertices, 1);
       SDL_BindGPUFragmentSamplers(pPass, 0, samplers, 5);
-      SDL_DrawGPUPrimitives(pPass, 4, gGPU.nInstances, 0, 0);
+      //
+      // 偏移相同的一段一起画，靠挪视口实现。偏移只往左上（<= 0），画布放大一圈（MARGIN），右下角才不会空出一条
+      //
+      for (i = 0; i < gGPU.nInstances; )
+      {
+         enum { MARGIN = 2 * HD_MAX_SCALE };
+         SDL_GPUViewport viewport;
+         int             dx = gHD.rgSub[i][0], dy = gHD.rgSub[i][1], j = i + 1;
+         int             m = (dx != 0 || dy != 0) ? MARGIN : 0;
+
+         while (j < gGPU.nInstances && gHD.rgSub[j][0] == dx && gHD.rgSub[j][1] == dy)
+         {
+            j++;
+         }
+         SDL_zero(viewport);
+         viewport.x = (float)dx;
+         viewport.y = (float)dy;
+         viewport.w = (float)(pTarget->pSurface->w * s + m);
+         viewport.h = (float)(pTarget->pSurface->h * s + m);
+         viewport.max_depth = 1.0f;
+         SDL_SetGPUViewport(pPass, &viewport);
+         rgUniform[0] = viewport.w;
+         rgUniform[1] = viewport.h;
+         SDL_PushGPUVertexUniformData(pCommands, 0, rgUniform, sizeof(rgUniform));
+         SDL_DrawGPUPrimitives(pPass, 4, j - i, 0, i);
+         i = j;
+      }
       SDL_EndGPURenderPass(pPass);
 
       gHD.uiVertexOffset += uiBytes;
@@ -3068,6 +3172,64 @@ VIDEO_HD_SetCRT(
    gHD.fCRT = fOn;
    UTIL_LogOutput(LOGLEVEL_WARNING, "[HD] CRT filter: %s\n", fOn ? "on" : "off");
    VIDEO_HD_SaveSettings();
+}
+
+BOOL
+VIDEO_HD_DOF(
+   VOID
+)
+{
+   return gHD.iScale && gHD.fDOF;
+}
+
+VOID
+VIDEO_HD_SetDOF(
+   BOOL fOn
+)
+/*++
+  景深：离主角远近不同的地方虚化。焦点跟着主角走，走动时虚实一直在变，有人看着晕，所以给个开关。
+--*/
+{
+   gHD.fDOF = fOn;
+   VIDEO_HD_SaveSettings();
+}
+
+INT
+VIDEO_HD_Scale(
+   VOID
+)
+/*++
+  高清画面正在显示时的放大倍数；没有高清画面时为 1。
+--*/
+{
+   return VIDEO_HD_Shown() ? gHD.iScale : 1;
+}
+
+VOID
+VIDEO_HD_SetSubpixel(
+   INT x,
+   INT y
+)
+/*++
+  之后的绘制在高清层上再挪 (x, y) 个高清像素（-(倍数-1)..0；原版层不动）。地图插帧靠它按高清像素走，
+  不然一次至少跳一个原版像素（4 个高清像素），走路看着一抖一抖。
+--*/
+{
+   gHD.iSubX = SDL_clamp(x, 1 - HD_MAX_SCALE, 0);
+   gHD.iSubY = SDL_clamp(y, 1 - HD_MAX_SCALE, 0);
+}
+
+VOID
+VIDEO_HD_SetCameraSubpixel(
+   INT x,
+   INT y
+)
+/*++
+  镜头不足一个原版像素的部分（高清像素，0..倍数-1）：法线深度和灯光跟着挪。
+--*/
+{
+   gHDMap.subX = x;
+   gHDMap.subY = y;
 }
 
 INT
@@ -3441,6 +3603,11 @@ VIDEO_GPU_HDInit(
    s = SDL_getenv("SDLPAL_HD_TINT");
    gHD.fTint = (s != NULL && s[0] != '\0' && s[0] != '0');
    gHD.iFX = 1;
+#ifdef PAL_HD_DOF_DEFAULT
+   gHD.fDOF = PAL_HD_DOF_DEFAULT;
+#else
+   gHD.fDOF = TRUE;
+#endif
    gHD.iSkill = -1;
    VIDEO_HD_LoadSettings();
    gHD.fNoSave = (SDL_getenv("SDLPAL_AUTO_KEYS") != NULL || SDL_getenv("SDLPAL_AUTO_SLOT") != NULL) &&
@@ -3473,7 +3640,10 @@ VIDEO_GPU_HDInit(
       SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, w, h);
    gHD.pScreen = VIDEO_GPU_CreateTexture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
       SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, w, h);
-   gHD.pGBuf = VIDEO_GPU_CreateTexture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER, w, h);
+   gHD.pGBuf = VIDEO_GPU_CreateTexture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+      SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, w, h);
+   gHD.pGChunkTex = VIDEO_GPU_CreateTexture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER,
+      HD_GSLOTS_X * HD_CHUNK, HD_GSLOTS_Y * HD_CHUNK);
    s = SDL_getenv("SDLPAL_HD_LIGHT");
    gHD.fNight = (s != NULL && SDL_strcasecmp(s, "night") == 0);
    SDL_zero(buffer);
@@ -3485,7 +3655,7 @@ VIDEO_GPU_HDInit(
    gHD.dwEpoch = 1;
 
    if (gHD.pSpritePipeline == NULL || gHD.pEffectPipeline == NULL || gHD.pPresentPipeline == NULL ||
-       gHD.pAtlas == NULL || gHD.pChunkTex == NULL || gHD.pScratch == NULL || gHD.pIndex == NULL || gHD.pScreen == NULL || gHD.pGBuf == NULL ||
+       gHD.pAtlas == NULL || gHD.pChunkTex == NULL || gHD.pScratch == NULL || gHD.pIndex == NULL || gHD.pScreen == NULL || gHD.pGBuf == NULL || gHD.pGChunkTex == NULL ||
        gHD.pVertexBuffer == NULL || gHD.pInstances == NULL || gHD.pEntries == NULL)
    {
       UTIL_LogOutput(LOGLEVEL_ERROR, "[HD] resources could not be created (%s); HD layer off\n", SDL_GetError());

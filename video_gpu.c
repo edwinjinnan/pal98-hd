@@ -1166,6 +1166,8 @@ VIDEO_GPU_AddInstance(
    {
       GPUHDINSTANCE *pHD = &gHD.pInstances[gGPU.nInstances - 1];
       memcpy(pHD, pInstance, offsetof(GPUHDINSTANCE, hd));
+      gHD.rgSub[gGPU.nInstances - 1][0] = (Sint8)gHD.iSubX;
+      gHD.rgSub[gGPU.nInstances - 1][1] = (Sint8)gHD.iSubY;
       pHD->hd = gHD.fPending ? gHD.bPending : 0;
       pHD->hdX = gHD.fPending ? gHD.wPendingX : 0;
       pHD->hdY = gHD.fPending ? gHD.wPendingY : 0;
@@ -3809,7 +3811,7 @@ VIDEO_GPU_ResizeCanvas(
       { &gHD.pScratch,        NULL, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, read, s },
       { &gHD.pIndex,          NULL, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, draw, s },
       { &gHD.pScreen,         NULL, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, draw, s },
-      { &gHD.pGBuf,           NULL, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, read, s },
+      { &gHD.pGBuf,           NULL, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, draw, s },
       { &gHDUI.pTex,          NULL, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, read, s },
    };
    const int                       nTex = sizeof(t) / sizeof(t[0]);
@@ -3866,9 +3868,7 @@ VIDEO_GPU_ResizeCanvas(
       gHDUI.pSurf = pUI;
       gHDUI.fUsed = FALSE;
    }
-   SDL_free(gHDMap.pGBufCPU);         // 法线深度按新视口重拼
-   gHDMap.pGBufCPU = NULL;
-   gHDMap.gbufMap = -1;
+   gHDMap.gbufMap = -1;               // 法线深度按新视口重拼
    return TRUE;
 }
 

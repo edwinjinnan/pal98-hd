@@ -1178,7 +1178,11 @@ PAL_ModernTouch(
          }
          else if (!g_MT.fTwo && !g_MT.fDrag && SDL_GetTicks() - g_MT.t0 < MT_TAP_MS)
          {
-            if (!PAL_TouchHitTest(vx, vy))
+            if (!PAL_TouchHitTest(vx, vy)
+#if defined(PAL_CLICK_MOVE) && PAL_CLICK_MOVE
+               && !PAL_ClickMoveTo(vx, vy, FALSE)
+#endif
+               )
             {
                g_InputState.dwKeyPress |= kKeySearch;
             }
@@ -1350,14 +1354,14 @@ PAL_AppEventWatch(
 #if defined(PAL_OHOS_MOUSE) && PAL_OHOS_MOUSE && SDL_VERSION_ATLEAST(3,0,0)
 //
 // 鸿蒙 PC（2in1）的鼠标（2026-12-13）。原版九宫格鼠标在高清满屏画布上对不上，所以单独处理：
-//   - 左键轻点（没怎么动、不到 0.25 秒）：和触屏轻点一样——点到现代列表 / 战斗指令就直接选中确认（PAL_TouchHitTest），
+//   - 在地图上左键点一下：自动寻路走过去；点人物 / 物品就走到跟前调查；点主角自己 = 调查面前（play.c PAL_ClickMove）。
+//   - 其它地方左键轻点（没怎么动、不到 0.25 秒）：和触屏轻点一样——点到现代列表 / 战斗指令就直接选中确认（PAL_TouchHitTest），
 //     否则 = 确认 / 调查 / 下一句。
-//   - 按住左键：朝光标方向走（以窗口中心 = 主角大致位置为原点，按等距斜角分四象限，同触屏拖动），松开停。
+//   - 按住左键：朝光标走，会绕开障碍，松开停。
 //   - 右键：菜单 / 返回。滚轮：上 / 下（菜单换项）。
 // 触屏合成出来的鼠标事件（which == SDL_TOUCH_MOUSEID）不处理，由 PAL_ModernTouch 管。
 //
 #define OM_HOLD_MS   250
-#define OM_DEAD      0.06f      // 光标离窗口中心不到这么远（按窗口高度）就不走
 
 static struct
 {
@@ -1372,10 +1376,9 @@ PAL_OHOSMouseDir(
    float ny
 )
 {
-   float a = PAL_MTAspect();
-   float dx = (nx - 0.5f) * a, dy = ny - 0.5f;
-   if (dx * dx + dy * dy < OM_DEAD * OM_DEAD) return;
-   g_InputState.dir = (dx >= 0) ? ((dy < 0) ? kDirNorth : kDirEast) : ((dy < 0) ? kDirWest : kDirSouth);
+   float vx, vy;
+   PAL_MTToView(nx, ny, &vx, &vy);
+   PAL_ClickMoveTo(vx, vy, TRUE);
 }
 
 static VOID
@@ -1425,10 +1428,10 @@ PAL_OHOSMouseEventFilter(
          PAL_MTToView(nx, ny, &vx, &vy);
          if (UTIL_OHOSTouchUI() && PAL_MTOnMenuButton(vx, vy, 0.0f))
             g_InputState.dwKeyPress |= kKeyMenu;
-         else if (!PAL_TouchHitTest(vx, vy))
+         else if (!PAL_TouchHitTest(vx, vy) && !PAL_ClickMoveTo(vx, vy, FALSE))
             g_InputState.dwKeyPress |= kKeySearch;
       }
-      if (g_OM.fWalk || SDL_GetTicks() - g_OM.t0 >= OM_HOLD_MS) g_InputState.dir = kDirUnknown;
+      if (g_OM.fWalk || SDL_GetTicks() - g_OM.t0 >= OM_HOLD_MS) PAL_ClickMoveRelease();
       g_OM.fDown = g_OM.fWalk = FALSE;
       break;
 

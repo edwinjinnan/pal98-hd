@@ -38,6 +38,8 @@ const char *UTIL_HDArtPath(void);
 # define PAL_HAS_MOUSE         0                   // 不用老的九宫格鼠标；鸿蒙 PC 的鼠标由 PAL_OHOSMouse 处理
 # define PAL_OHOS_MOUSE        1
 # define PAL_LIVE_CANVAS       1                   // 折叠屏展开 / 合上、分屏、拖窗口后按新比例重定画布（VIDEO_RefitCanvas）
+# define PAL_CLICK_MOVE        1                   // 点地面自动寻路走过去，点人物 / 物品走到跟前调查（play.c PAL_ClickMove）
+# define PAL_HD_DOF_DEFAULT    0                   // 「远近虚化」（景深）默认关：大屏上走路时虚实一直变，看着晕
 # define PAL_HAS_PACK_REIMPORT 1                   // 「画面设置」里有「更换资源包」
 # define PAL_DEFAULT_WINDOW_WIDTH   320
 # define PAL_DEFAULT_WINDOW_HEIGHT  200
