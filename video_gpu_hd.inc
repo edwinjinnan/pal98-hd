@@ -1101,6 +1101,8 @@ VIDEO_GPU_HDMapLoad(
          gHDMap.cfg[k].dof = 0.0f;
          gHDMap.cfg[k].bloom = 0.0f;
          gHDMap.cfg[k].nLights = 0;
+         gHDMap.cfg[k].nShafts = gHDMap.cfg[k].nPatches = 0;      // 上一张地图的光柱、窗光、户外光束不能留到这一张
+         gHDMap.cfg[k].rays[7] = 0.0f;
       }
    }
    {
