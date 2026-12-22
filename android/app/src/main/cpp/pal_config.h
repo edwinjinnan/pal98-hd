@@ -57,7 +57,12 @@ const char *UTIL_HDArtPath(void);
 
 #define PAL_HAS_CONFIG_PAGE 1
 
-#define PAL_FILESYSTEM_IGNORE_CASE 1
+// Android external storage is not always case-insensitive: whether it
+// case-folds depends on the device/ROM filesystem. Keep the
+// case-insensitive directory-scan fallback in UTIL_GetFullPathName()
+// enabled so resource packs shipping e.g. "Fbp.mkf" still resolve when
+// the engine opens "fbp.mkf" on case-sensitive storage.
+#define PAL_FILESYSTEM_IGNORE_CASE 0
 
 #define PAL_HAS_JOYSTICKS 1
 
