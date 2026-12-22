@@ -39,10 +39,11 @@ foreach ($hlsl in Get-ChildItem "$root\shaders\gpu_hd\dxil\*.hlsl") {
 }
 [IO.File]::WriteAllText($header, $text)
 
-# dav1d：只要 8 位
+# dav1d：只要 8 位。1.5.1 的 MSVC 兼容头直接写 __has_include_next(...)，新版 cl（19.52 起报 C7780）不认，先垫一个恒 0 的定义
+[IO.File]::WriteAllText("$work\dav1d_msvc.h", "#ifndef __has_include_next`n#define __has_include_next(x) 0`n#endif`n")
 if (-not (Test-Path "$work\dav1d\build.ninja")) {
     Run meson setup "$work\dav1d" "$root\3rd\dav1d" --vsenv --buildtype release "-Db_vscrt=$vscrt" --default-library static `
-        -Denable_tools=false -Denable_tests=false -Dbitdepths=8 --prefix $out --libdir lib
+        -Denable_tools=false -Denable_tests=false -Dbitdepths=8 "-Dc_args=/FI$work\dav1d_msvc.h" --prefix $out --libdir lib
 }
 Run meson install -C "$work\dav1d"
 Move-Item -Force "$out\lib\libdav1d.a" "$out\lib\dav1d.lib"
