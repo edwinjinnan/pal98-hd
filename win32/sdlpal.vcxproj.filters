@@ -159,6 +159,12 @@
     <ClCompile Include="..\uibattle.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\autoplay.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\uibattle_modern.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="..\uigame.c">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -897,6 +903,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\uibattle.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\uibattle_modern.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\uigame.h">

@@ -226,7 +226,7 @@ static struct
    Uint8        *pExistsG;
    SDL_Surface **ppG;
    BOOL          fLit;             // 这张图有法线深度
-   struct
+   struct tagHDLIGHTCFG
    {
       int     nLights;
       HDLIGHT rgLights[32];        // 一张图最多 32 盏，每帧挑离画面最近的 4 盏
@@ -2063,7 +2063,7 @@ VIDEO_GPU_HDFillLightParams(
    static int iFixedTime = -2;   // SDLPAL_HD_TIME=<毫秒>：灯光动画时间钉死，自动截图逐像素对比用
    float t;
    BOOL  fNight = gHD.fNight || (gpGlobals != NULL && gpGlobals->fNightPalette);
-   const typeof(gHDMap.cfg[0]) *c = &gHDMap.cfg[fNight ? 1 : 0];
+   const struct tagHDLIGHTCFG *c = &gHDMap.cfg[fNight ? 1 : 0];
 
    if (iFixedTime == -2)
    {
