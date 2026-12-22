@@ -34,7 +34,7 @@
 // difference is logged as [GPUVERIFY]. Use it after changing any drawing code.
 //
 // The shaders are compiled to SPIR-V, MSL and, on Windows, DXIL, so SDL_GPU can pick any of
-// its backends; on Windows it tries Vulkan before Direct3D 12. When none is usable
+// its backends; on Windows it tries Direct3D 12 before Vulkan. When none is usable
 // VIDEO_GPU_Init() fails and video.c falls back to software drawing and the SDL renderer.
 //
 
@@ -224,6 +224,9 @@ static SDL_GPUTexture *VIDEO_GPU_CreateTexture(SDL_GPUTextureFormat format, SDL_
    Uint32 uiWidth, Uint32 uiHeight);
 
 #include "video_gpu_hd_shaders.h"
+#ifdef PAL_HAS_HD_PACK
+# include "video_gpu_hd_dxil.h"      // win32/build_deps.ps1 从 shaders/gpu_hd/dxil/*.hlsl 编出来，不进仓库
+#endif
 #include "video_gpu_upscale_shaders.h"
 #include "video_gpu_hd.inc"
 
@@ -3527,7 +3530,8 @@ VIDEO_GPU_Init(
 #if defined(_DEBUG) || defined(DEBUG)
    const bool fDebug = true;
 #else
-   const bool fDebug = false;
+   const char *pszDebug = SDL_getenv("SDLPAL_GPU_DEBUG");      // =1：SDL 检查每次 GPU 调用，不合规就断言（改了 GPU 代码要跑一遍）
+   const bool  fDebug = (pszDebug != NULL && pszDebug[0] != '\0' && pszDebug[0] != '0');
 #endif
 
    //

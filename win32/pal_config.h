@@ -82,6 +82,13 @@ PAL_C_LINKAGE char* strcasestr(const char *, const char *);
 
 #define PAL_HAS_PLATFORM_STARTUP 1
 
+// 高清资源包（win32/build_deps.ps1 编好解码库后，工程文件定义它；MinGW 和 32 位版没有）：
+// 引擎直接读包里的 WebP / AVIF（hdmedia.cpp），启动时可以导入 .pal98pak（hdinstall.cpp）
+#ifdef PAL_HAS_HD_PACK
+# define PAL_HAS_PLATFORM_IMAGE 1
+# define PAL_DEFAULT_LOGFILE   "sdlpal.log"         // 默认写日志（save/sdlpal.log，每次启动清空），同安卓：玩家反馈问题时可以发过来
+#endif
+
 #ifdef __MINGW__
 #define PAL_CONVERT_UTF8 SDL_iconv_utf8_locale
 #endif

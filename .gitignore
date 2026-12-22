@@ -282,3 +282,6 @@ emscripten/*.cpp
 
 # macOS Trashes
 *.DS_Store
+
+# win32/build_deps.ps1 的产物
+win32/deps/

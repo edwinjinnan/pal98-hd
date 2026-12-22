@@ -591,7 +591,11 @@ VIDEO_Startup(
          fp = UTIL_OpenFileForMode("hd_unsupported.txt", "w");
          if (fp) { fputs("shown\n", fp); fclose(fp); }
          SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "仙剑98高清",
+#ifdef _WIN32
+            "这台电脑的显卡不支持高清画面需要的图形功能（Direct3D 12 或 Vulkan），已自动改用原版画面，游戏可以正常玩，存档不受影响。\n更新显卡驱动后可能就好了。\n\n"
+#else
             "你的手机不支持高清画面需要的图形功能（Vulkan），已自动改用原版画面，游戏可以正常玩，存档不受影响。\n\n"
+#endif
             "这条提示只出现一次。", gpWindow);
       }
    }

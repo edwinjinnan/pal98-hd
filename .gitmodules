@@ -20,3 +20,6 @@
 [submodule "3rd/SDL-harmonyos"]
 	path = 3rd/SDL-harmonyos
 	url = https://github.com/libsdl-org/SDL.git
+[submodule "3rd/libde265"]
+	path = 3rd/libde265
+	url = https://github.com/strukturag/libde265.git
