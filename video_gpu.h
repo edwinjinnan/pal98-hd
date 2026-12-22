@@ -59,6 +59,17 @@ VIDEO_GPU_GetDriverName(
    VOID
 );
 
+int
+VIDEO_GPU_CanvasSurfaces(
+   VOID
+);
+
+BOOL
+VIDEO_GPU_ResizeCanvas(
+   int             iWidth,
+   int             iHeight
+);
+
 VOID
 VIDEO_GPU_SetOverlay(
    SDL_Surface    *pOverlay,
@@ -255,6 +266,11 @@ BOOL VIDEO_HD_Available(VOID);
 VOID VIDEO_HD_SetShown(BOOL fShown);
 INT VIDEO_HD_FX(VOID);
 VOID VIDEO_HD_SetFX(INT iLevel);
+BOOL VIDEO_HD_DOF(VOID);
+VOID VIDEO_HD_SetDOF(BOOL fOn);
+INT VIDEO_HD_Scale(VOID);
+VOID VIDEO_HD_SetSubpixel(INT x, INT y);
+VOID VIDEO_HD_SetCameraSubpixel(INT x, INT y);
 VOID VIDEO_HD_Shake(float fStrength);
 VOID VIDEO_HD_Impact(float fStrength, INT iHitStopMS);
 BOOL VIDEO_HD_ShakeActive(VOID);
@@ -280,6 +296,7 @@ BOOL VIDEO_HDUI_ImageFile(const char *pszName, int x, int y, int w, int h);
 BOOL VIDEO_HDUI_Panel(int x, int y, int w, int h, int c);
 BOOL VIDEO_HDUI_Bar(int x, int y, int w, int h, int num, int den, const char *pszFill);
 BOOL VIDEO_HD_RegisterPanelRLE(LPCBITMAPRLE lpBitmapRLE);
+VOID VIDEO_HD_RegisterDigitRLE(LPCBITMAPRLE lpBitmapRLE, LPCBITMAPRLE lpInkRLE);     // 彩色数字：用墨色高清数字换色
 BOOL VIDEO_HDUI_FaceRLE(LPCBITMAPRLE lpBitmapRLE, int cx, int bottom, int h);
 VOID VIDEO_HDUI_SetOverlay(BOOL fOn);
 VOID VIDEO_HDUI_SetBottom(BOOL fBottom);
@@ -324,6 +341,11 @@ PAL_C_LINKAGE_END
 #define VIDEO_HD_SetShown(f)                  ((void)0)
 #define VIDEO_HD_FX()                         0
 #define VIDEO_HD_SetFX(l)                     ((void)0)
+#define VIDEO_HD_DOF()                        FALSE
+#define VIDEO_HD_SetDOF(f)                    ((void)0)
+#define VIDEO_HD_Scale()                      1
+#define VIDEO_HD_SetSubpixel(x, y)            ((void)0)
+#define VIDEO_HD_SetCameraSubpixel(x, y)      ((void)0)
 #define VIDEO_HD_Shake(f)                     ((void)0)
 #define VIDEO_HD_Impact(f, ms)                ((void)0)
 #define VIDEO_HD_ShakeActive()                FALSE
@@ -349,6 +371,7 @@ PAL_C_LINKAGE_END
 #define VIDEO_HDUI_Panel(x, y, w, h, c)       FALSE
 #define VIDEO_HDUI_Bar(x, y, w, h, n, d, f)   FALSE
 #define VIDEO_HD_RegisterPanelRLE(p)          FALSE
+#define VIDEO_HD_RegisterDigitRLE(p, q)       ((void)0)
 #define VIDEO_HDUI_FaceRLE(p, cx, b, h)       FALSE
 #define VIDEO_HDUI_SetOverlay(f)              ((void)0)
 #define VIDEO_HDUI_SetBottom(f)               ((void)0)

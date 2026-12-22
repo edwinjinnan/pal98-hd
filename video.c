@@ -219,7 +219,7 @@ VIDEO_ChooseCanvas(
       if (pszAspect == NULL && UTIL_SceneSize(&scw, &sch)) { sw = scw; sh = sch; }
    }
 #endif
-#if defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_ANDROID)
+#if defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_OPENHARMONY)
    //
    // 手机 / 平板只横屏玩：启动时系统可能还报竖屏尺寸（iPhone 390x844），按横屏算画布
    //
@@ -244,14 +244,17 @@ VIDEO_ChooseCanvas(
 #if PAL_HAS_SDL_GPU && SDL_VERSION_ATLEAST(3,0,0)
 static SDL_Surface *
 VIDEO_MakeTouchMenuButton(
-   VOID
+   int          ww,
+   int          wh
 )
+/*++
+  右上角菜单钮的图，按 ww:wh 生成（GPU 路径 = 画布比例，铺满视口不变形；SDL 渲染器 = 窗口比例）。
+--*/
 {
-   int          ww = 16, wh = 10, W, H, x, y;
+   int          W, H, x, y;
    float        cx, cy, r;
    SDL_Surface *p;
-   if (gpWindow) SDL_GetWindowSize(gpWindow, &ww, &wh);
-   if (ww < wh) { int t = ww; ww = wh; wh = t; }     // 横屏
+   if (ww <= 0 || wh <= 0) { ww = 16; wh = 10; }
    H = 480; W = (int)(H * (float)ww / wh + 0.5f);
    p = SDL_CreateSurface(W, H, SDL_PIXELFORMAT_RGBA32);
    if (p == NULL) return NULL;
@@ -714,11 +717,11 @@ VIDEO_Startup(
             // 原生触屏（input.c PAL_ModernTouch）不用老的虚拟方向键图：只画右上角一个圆形菜单钮
             // （三道横线），位置和触屏判定区一致（窗口右侧 10%、上方 16% 内）。按窗口比例生成，铺满视口不变形。
             //
-            SDL_Surface *pBtn = VIDEO_MakeTouchMenuButton();
+            SDL_Surface *pBtn = VIDEO_MakeTouchMenuButton(g_iCanvasW, g_iCanvasH);
             VIDEO_GPU_SetOverlay(pBtn ? pBtn : overlay, pBtn ? 255 : TOUCHOVERLAY_ALPHAMOD);
             if (pBtn) SDL_DestroySurface(pBtn);
          }
-         else if ((pBtnSw = VIDEO_MakeTouchMenuButton()) != NULL)
+         else if ((pBtnSw = VIDEO_MakeTouchMenuButton(SDL_max(render_w, render_h), SDL_min(render_w, render_h))) != NULL)
          {
             //
             // 开不起 GPU（手机不支持高清）时同样只画右上角菜单钮：触屏输入一直是原生触屏（PAL_ModernTouch），
@@ -827,7 +830,107 @@ VIDEO_Startup(
 		SDL_FreeSurface(surf);
 #endif
 
+   //
+   // 画布是按屏幕比例定的；窗口建好后才知道真实大小（分屏、小窗、折叠屏），还没画任何东西，不一致就现在改
+   //
+   VIDEO_RefitCanvas(TRUE);
+
    return 0;
+}
+
+BOOL
+VIDEO_RefitCanvas(
+   BOOL            fNow
+)
+/*++
+  Purpose:
+
+    窗口比例变了（折叠屏展开 / 合上、分屏、拖窗口）：按新比例重定满屏画布，重建画布大小的表面和纹理。
+
+    只能在没有别的画布大小的表面时做（战斗背景、对话框之类都按旧尺寸建好了），所以只在大地图主循环
+    和标题菜单开头调用；战斗、菜单里先等比缩放留黑边，回到大地图再改。有这样的表面时什么也不做。
+
+  Parameters:
+
+    [IN]  fNow - TRUE = 马上改；FALSE = 等窗口大小稳定 1/4 秒再改（展开动画、拖窗口时尺寸一直在变）。
+
+  Return value:
+
+    画布变了返回 TRUE：内容没有了，调用方要整屏重画。
+
+--*/
+{
+#if defined(PAL_LIVE_CANVAS) && PAL_LIVE_CANVAS && PAL_HAS_SDL_GPU && SDL_VERSION_ATLEAST(3,0,0)
+   static int    s_iWaitW = 0, s_iWaitH = 0;
+   static Uint64 s_qwWait = 0;
+   int           w = 0, h = 0, cw, ch;
+   SDL_Surface  *pScreen, *pBak, *pReal, *pBtn;
+
+   if (!gfUseGPU || gpWindow == NULL || g_bAppInBackground || SDL_getenv("SDLPAL_ASPECT") != NULL) return FALSE;
+   if (!SDL_GetWindowSizeInPixels(gpWindow, &w, &h) || w < 200 || h < 200) return FALSE;
+   if (fNow && h > w) return FALSE;      // 启动时系统可能还报竖屏尺寸，转过来以后主循环再看
+
+   //
+   // 比 4:5 还瘦高的窗口按 4:5 算，其余留黑边
+   //
+   cw = SDL_min(1024, SDL_max(PAL_SAFE_WIDTH, 2 * (int)SDL_floor(PAL_SAFE_HEIGHT * (double)w / h / 2.0 + 0.5)));
+   ch = SDL_min(400, SDL_max(PAL_SAFE_HEIGHT, 2 * (int)SDL_floor(PAL_SAFE_WIDTH * (double)h / w / 2.0 + 0.5)));
+   if (cw == g_iCanvasW && ch == g_iCanvasH)
+   {
+      s_iWaitW = s_iWaitH = 0;
+      return FALSE;
+   }
+   if (!fNow)
+   {
+      if (w != s_iWaitW || h != s_iWaitH)
+      {
+         s_iWaitW = w;
+         s_iWaitH = h;
+         s_qwWait = SDL_GetTicks();
+         return FALSE;
+      }
+      if (SDL_GetTicks() < s_qwWait + 250) return FALSE;
+   }
+   if (VIDEO_GPU_CanvasSurfaces() != 2) return FALSE;     // 除了 gpScreen、gpScreenBak 还有别的
+
+   pScreen = VIDEO_GPU_CreateSurface(cw, ch);
+   pBak = VIDEO_GPU_CreateSurface(cw, ch);
+   pReal = SDL_CreateRGBSurfaceFrom(NULL, cw, ch, 32, cw * 4, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
+   if (pScreen == NULL || pBak == NULL || pReal == NULL || !VIDEO_GPU_ResizeCanvas(cw, ch))
+   {
+      UTIL_LogOutput(LOGLEVEL_ERROR, "[WS] canvas %dx%d could not be created\n", cw, ch);
+      if (pScreen) VIDEO_FreeSurface(pScreen);
+      if (pBak) VIDEO_FreeSurface(pBak);
+      if (pReal) SDL_DestroySurface(pReal);
+      s_qwWait = SDL_GetTicks() + 5000;                   // 别每帧都试
+      return FALSE;
+   }
+   VIDEO_FreeSurface(gpScreen);
+   VIDEO_FreeSurface(gpScreenBak);
+   SDL_DestroySurface(gpScreenReal);
+   gpScreen = pScreen;
+   gpScreenBak = pBak;
+   gpScreenReal = pReal;
+   SDL_SetSurfacePalette(gpScreen, gpPalette);
+   SDL_SetSurfacePalette(gpScreenBak, gpPalette);
+
+   g_iCanvasW = cw;
+   g_iCanvasH = ch;
+   g_iSafeX = (cw - PAL_SAFE_WIDTH) / 2;
+   g_iSafeY = (ch - PAL_SAFE_HEIGHT) / 2;
+   s_iWaitW = s_iWaitH = 0;
+
+   VIDEO_GPU_SetupTouchArea(w, h);
+   if (gConfig.fUseTouchOverlay && (pBtn = VIDEO_MakeTouchMenuButton(cw, ch)) != NULL)
+   {
+      VIDEO_GPU_SetOverlay(pBtn, 255);
+      SDL_DestroySurface(pBtn);
+   }
+   UTIL_LogOutput(LOGLEVEL_WARNING, "[WS] canvas refit %dx%d (window %dx%d)\n", cw, ch, w, h);
+   return TRUE;
+#else
+   return FALSE;
+#endif
 }
 
 VOID

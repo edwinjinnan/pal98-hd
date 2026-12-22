@@ -113,6 +113,8 @@ PAL_OpeningMenu(
    //
    AUDIO_PlayMusic(RIX_NUM_OPENINGMENU, TRUE, 1);
 
+   VIDEO_RefitCanvas(TRUE);      // 片头期间窗口比例变了：背景还没画，先换好画布
+
    //
    // Draw the background
    //
@@ -393,21 +395,28 @@ PAL_DisplaySettingsMenu(
    VOID
 )
 /*++
-  系统菜单「画面设置」子菜单：高清画面开关、复古滤镜开关、特效强度（关 / 标准 / 强）。
-  三项都会存进存档目录的 hd_settings.txt，下次启动沿用。
+  系统菜单「画面设置」子菜单：高清画面开关、复古滤镜开关、特效强度（关 / 标准 / 强）、远近虚化（景深）开关。
+  这几项都会存进存档目录的 hd_settings.txt，下次启动沿用。
 --*/
 {
    LPBOX           lpBox;
    WORD            wReturnValue;
-   const SDL_Rect  rect = {120, 90, 110, 70};
-   MENUITEM        rgMenuItem[3] = {
-      { 1,   SYSMENU_LABEL_HDVIEW,   TRUE,   PAL_XY(133, 102) },
-      { 2,   SYSMENU_LABEL_CRT,      TRUE,   PAL_XY(133, 120) },
-      { 3,   SYSMENU_LABEL_FX,       TRUE,   PAL_XY(133, 138) },
+#if defined(PAL_HAS_PACK_REIMPORT) && PAL_HAS_PACK_REIMPORT
+   const int       nItems = 5;
+#else
+   const int       nItems = 4;
+#endif
+   const SDL_Rect  rect = {120, 72, 130, 106};
+   MENUITEM        rgMenuItem[5] = {
+      { 1,   SYSMENU_LABEL_HDVIEW,   TRUE,   PAL_XY(133, 84) },
+      { 2,   SYSMENU_LABEL_CRT,      TRUE,   PAL_XY(133, 102) },
+      { 3,   SYSMENU_LABEL_FX,       TRUE,   PAL_XY(133, 120) },
+      { 5,   SYSMENU_LABEL_DOF,      TRUE,   PAL_XY(133, 138) },
+      { 4,   SYSMENU_LABEL_REIMPORT, TRUE,   PAL_XY(133, 156) },
    };
 
-   lpBox = PAL_CreateBox(PAL_XY(120, 90), 2, PAL_MenuTextMaxWidth(rgMenuItem, 3) - 1, 0, TRUE);
-   wReturnValue = PAL_ReadMenu(NULL, rgMenuItem, 3, 0, MENUITEM_COLOR);
+   lpBox = PAL_CreateBox(PAL_XY(120, 72), nItems - 1, PAL_MenuTextMaxWidth(rgMenuItem, nItems) - 1, 0, TRUE);
+   wReturnValue = PAL_ReadMenu(NULL, rgMenuItem, nItems, 0, MENUITEM_COLOR);
    PAL_DeleteBox(lpBox);
    VIDEO_UpdateScreen(&rect);
 
@@ -431,6 +440,16 @@ PAL_DisplaySettingsMenu(
       }
       break;
    }
+
+   case 5:
+      VIDEO_HD_SetDOF(PAL_SwitchMenu(VIDEO_HD_DOF()));
+      break;
+
+#if defined(PAL_HAS_PACK_REIMPORT) && PAL_HAS_PACK_REIMPORT
+   case 4:
+      UTIL_RequestPackReimport();      // 平台页面弹确认框，确认后重启到导入界面
+      break;
+#endif
    }
 }
 
@@ -968,10 +987,27 @@ start_magicmenu:
 
             VIDEO_UpdateScreen(&rect);
 
+            PAL_TouchTargetsClear();
+            for (i = 0; i <= gpGlobals->wMaxPartyMemberIndex; i++)
+            {
+               PAL_TouchTargetAdd((45 + 78 * i) * 4, 150 * 4, 76 * 4, 50 * 4, PAL_TouchTargetPick, i);
+            }
+
             while (TRUE)
             {
                PAL_ClearKeyState();
                PAL_ProcessEvent();
+
+               //
+               // 点 / 鼠标指到哪个人的状态框就选谁
+               //
+               if (PAL_TouchTargetTake(&i) && i <= gpGlobals->wMaxPartyMemberIndex)
+               {
+                  BOOL fMoved = (wPlayer != i);
+                  wPlayer = (WORD)i;
+                  if (PAL_TouchKey()) g_InputState.dwKeyPress = kKeySearch;
+                  else if (fMoved) break;
+               }
 
                if (g_InputState.dwKeyPress & kKeyMenu)
                {
@@ -1261,6 +1297,7 @@ PAL_PlayerStatus(
 
    PAL_MKFDecompressChunk(bufBackground, 320 * 200, STATUS_BACKGROUND_FBPNUM, gpGlobals->f.fpFBP);
    iCurrent = 0;
+   PAL_TouchTargetsClear();
 
    if (gConfig.fUseCustomScreenLayout)
    {
@@ -1596,6 +1633,12 @@ PAL_ItemUseMenu(
       //
       VIDEO_UpdateScreen(&rect);
 
+      PAL_TouchTargetsClear();
+      for (int k = 0; i > 0 && k <= gpGlobals->wMaxPartyMemberIndex; k++)      // 用完了（i = 0）点哪都是关掉
+      {
+         PAL_TouchTargetAdd(116 * 4, (13 + 20 * k) * 4, 76 * 4, 20 * 4, PAL_TouchTargetPick, k);
+      }
+
       //
       // Wait for key
       //
@@ -1603,6 +1646,7 @@ PAL_ItemUseMenu(
 
       while (TRUE)
       {
+         int k;
          //
          // See if we should change the highlight color
          //
@@ -1629,6 +1673,16 @@ PAL_ItemUseMenu(
          }
 
          PAL_ProcessEvent();
+
+         //
+         // 点 / 鼠标指到哪个名字就选谁
+         //
+         if (PAL_TouchTargetTake(&k) && k <= gpGlobals->wMaxPartyMemberIndex)
+         {
+            sSelectedPlayer = (SHORT)k;
+            g_InputState.dwKeyPress = PAL_TouchKey();
+            break;
+         }
 
          if (g_InputState.dwKeyPress != 0)
          {
@@ -2140,6 +2194,13 @@ PAL_EquipItemMenu(
       //
       VIDEO_UpdateScreen(NULL);
 
+      PAL_TouchTargetsClear();
+      for (i = 0; wItem != 0 && i <= gpGlobals->wMaxPartyMemberIndex; i++)
+      {
+         PAL_TouchTargetAdd((PAL_X(gConfig.ScreenLayout.EquipRoleListBox) + 4) * 4,
+            (PAL_Y(gConfig.ScreenLayout.EquipRoleListBox) + 11 + 18 * i) * 4, 60 * 4, 18 * 4, PAL_TouchTargetPick, i);
+      }
+
       //
       // Accept input
       //
@@ -2148,6 +2209,16 @@ PAL_EquipItemMenu(
       while (TRUE)
       {
          PAL_ProcessEvent();
+
+         //
+         // 点 / 鼠标指到哪个名字就选谁
+         //
+         if (PAL_TouchTargetTake(&i) && i <= gpGlobals->wMaxPartyMemberIndex)
+         {
+            iCurrentPlayer = i;
+            g_InputState.dwKeyPress = PAL_TouchKey();
+            break;
+         }
 
          //
          // See if we should change the highlight color

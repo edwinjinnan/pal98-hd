@@ -39,7 +39,21 @@ typedef struct tagSPRITE_TO_DRAW
    LPCBITMAPRLE     lpSpriteFrame; // pointer to the frame bitmap
    PAL_POS          pos;           // position on the scene
    int              iLayer;        // logical layer
+   int              iSubX, iSubY;  // 高清层上再挪这么多高清像素（<= 0，地图插帧用）
 } SPRITE_TO_DRAW;
+
+//
+// 正在补画的这一帧，各个东西不足一个原版像素的偏移（高清像素，-(倍数-1)..0）。不在补画时全是 0。
+//
+#define INTERP_MAX_EVENTS   1024
+static struct
+{
+   int      camX, camY;            // 地图地块
+   int      rgParty[MAX_PLAYABLE_PLAYER_ROLES][2];
+   int      iEvtFirst, nEvt;
+   int      rgEvt[INTERP_MAX_EVENTS][2];
+} s_sub;
+static int s_iSubX, s_iSubY;       // PAL_AddSpriteToDraw 正在加的精灵用的偏移
 
 static SPRITE_TO_DRAW    g_rgSpriteToDraw[MAX_SPRITE_TO_DRAW];
 static int               g_nSpriteToDraw;
@@ -81,8 +95,36 @@ PAL_AddSpriteToDraw(
    g_rgSpriteToDraw[g_nSpriteToDraw].lpSpriteFrame = lpSpriteFrame;
    g_rgSpriteToDraw[g_nSpriteToDraw].pos = PAL_XY(x, y);
    g_rgSpriteToDraw[g_nSpriteToDraw].iLayer = iLayer;
+   g_rgSpriteToDraw[g_nSpriteToDraw].iSubX = s_iSubX;
+   g_rgSpriteToDraw[g_nSpriteToDraw].iSubY = s_iSubY;
 
    g_nSpriteToDraw++;
+}
+
+//
+// 高清图漏画、原版会挡人的地块（2026-12-21）：原版这里是家具，高清图画成了地板，遮挡却还在，
+// 人走过去下半身就被「看不见的家具」切掉。看高清画面时这些地块不再挡人。
+//
+static const struct { WORD wMap; BYTE x, y, h; } g_rgNoCover[] =
+{
+   { 12, 23, 72, 0 }, { 12, 22, 72, 1 }, { 12, 22, 73, 0 }, { 12, 21, 73, 1 }, { 12, 21, 74, 0 }, { 12, 20, 74, 1 },   // 李家客栈厨房靠墙的长案板
+};
+
+static BOOL
+PAL_TileNeverCovers(
+   int   x,
+   int   y,
+   int   h
+)
+{
+   int i;
+   if (!VIDEO_HD_Shown() || PAL_GetCurrentMap() == NULL) return FALSE;
+   for (i = 0; i < (int)(sizeof(g_rgNoCover) / sizeof(g_rgNoCover[0])); i++)
+   {
+      if (g_rgNoCover[i].wMap == PAL_GetCurrentMap()->iMapNum && g_rgNoCover[i].x == x &&
+         g_rgNoCover[i].y == y && g_rgNoCover[i].h == h) return TRUE;
+   }
+   return FALSE;
 }
 
 static VOID
@@ -119,6 +161,9 @@ PAL_CalcCoverTiles(
    int             dx = 0;
    int             dy = 0;
    int             dh = 0;
+
+   s_iSubX = s_sub.camX;   // 挡在前面的地块跟着地图走
+   s_iSubY = s_sub.camY;
 
    //
    // Loop through all the tiles in the area of the sprite.
@@ -174,7 +219,8 @@ PAL_CalcCoverTiles(
                //
                // Check if this tile may cover the sprites
                //
-               if (lpTile != NULL && iTileHeight > 0 && (dy + iTileHeight) * 16 + dh * 8 >= sy)
+               if (lpTile != NULL && iTileHeight > 0 && (dy + iTileHeight) * 16 + dh * 8 >= sy &&
+                  !PAL_TileNeverCovers(dx, dy, dh))
                {
                   //
                   // This tile may cover the sprite
@@ -233,6 +279,8 @@ PAL_SceneDrawSprites(
       //
       // Add it to our array
       //
+      s_iSubX = (i < MAX_PLAYABLE_PLAYER_ROLES) ? s_sub.rgParty[i][0] : 0;
+      s_iSubY = (i < MAX_PLAYABLE_PLAYER_ROLES) ? s_sub.rgParty[i][1] : 0;
       PAL_AddSpriteToDraw(lpBitmap,
          gpGlobals->rgParty[i].x - PAL_RLEGetWidth(lpBitmap) / 2,
          gpGlobals->rgParty[i].y + gpGlobals->wLayer + 10,
@@ -326,6 +374,8 @@ PAL_SceneDrawSprites(
       //
       // Add it into the array
       //
+      s_iSubX = (i >= s_sub.iEvtFirst && i < s_sub.iEvtFirst + s_sub.nEvt) ? s_sub.rgEvt[i - s_sub.iEvtFirst][0] : 0;
+      s_iSubY = (i >= s_sub.iEvtFirst && i < s_sub.iEvtFirst + s_sub.nEvt) ? s_sub.rgEvt[i - s_sub.iEvtFirst][1] : 0;
       PAL_AddSpriteToDraw(lpFrame, x, y, lpEvtObj->sLayer * 8 + 2);
 
       //
@@ -370,8 +420,10 @@ PAL_SceneDrawSprites(
       x = PAL_X(p->pos);
       y = PAL_Y(p->pos) - PAL_RLEGetHeight(p->lpSpriteFrame) - p->iLayer;
 
+      VIDEO_HD_SetSubpixel(p->iSubX, p->iSubY);
       PAL_RLEBlitToSurface(p->lpSpriteFrame, gpScreen, PAL_XY(x, y));
    }
+   VIDEO_HD_SetSubpixel(0, 0);
 }
 
 VOID
@@ -507,10 +559,13 @@ PAL_MakeScene(
       VIDEO_GPU_SetMapContext(PAL_GetCurrentMap()->iMapNum, PAL_GetCurrentMap()->pTileSprite,
          PAL_GetCurrentMap()->iTileSpriteSize, gpScreen, rect.x, rect.y);
    }
+   VIDEO_HD_SetCameraSubpixel(-s_sub.camX, -s_sub.camY);
+   VIDEO_HD_SetSubpixel(s_sub.camX, s_sub.camY);
    PAL_PushOrigin(0, 0);
    PAL_MapBlitToSurface(PAL_GetCurrentMap(), gpScreen, &rect, 0);
    PAL_MapBlitToSurface(PAL_GetCurrentMap(), gpScreen, &rect, 1);
    PAL_PopOrigin();
+   VIDEO_HD_SetSubpixel(0, 0);
 
    //
    // Step 2: Apply screen waving effects.
@@ -549,9 +604,9 @@ PAL_MakeScene(
 // （对话框、菜单、战斗）就立刻停（video.c VIDEO_UpdateScreen 清 g_fInterpActive）。
 // 补画时临时把镜头、队员、事件对象的坐标改成插值，画完上屏再还原，游戏状态不受影响。
 //
-#define INTERP_MAX_EVENTS   1024
 #define INTERP_MAX_STEP     48       // 一帧位移超过这么多原版像素算瞬移（切镜头、传送），不插值
-#define INTERP_TICK_MS      16       // 补画间隔（约 60 帧）
+#define INTERP_JITTER       20       // 逻辑帧时刻差这么多毫秒以内当作准点
+#define INTERP_TICK_MS      16       // 不知道屏幕刷新率时的补画间隔（约 60 帧）
 
 typedef struct tagINTERPSTATE
 {
@@ -570,6 +625,8 @@ BOOL               g_fInterpInternal = FALSE;   // 补画自己的上屏（VIDEO
 static INTERPSTATE s_interpPrev, s_interpCur, s_interpSave;
 static Uint64      s_qwInterpShow, s_qwInterpPrevShow, s_qwInterpTick;
 static int         s_iInterpSpan;               // 上一帧到这一帧的间隔（毫秒），补画按它走完一步
+static Uint64      s_qwInterpStart;             // 这一步开始的时刻（匀速排的，不是实际画的时刻）
+static BOOL        s_fInterpChain = FALSE;      // 上一次 PAL_ShowScene 也在插帧：这一步接着它走
 static int         s_iInterpCost = 0;           // 补一帧的平均耗时（毫秒）
 static BOOL        s_fInterpDirty = FALSE;      // 画布上是补画的画面（不是真实状态）
 static int         s_iInterpEnabled = -1;       // -1 未读设置；SDLPAL_INTERP=0 关掉（对比测试用）
@@ -646,11 +703,30 @@ PAL_InterpLerp(
    int a,
    int b,
    int num,
-   int den
+   int den,
+   int s
 )
+/*++
+  a→b 的 num/den 处，结果放大 s 倍（高清像素）。
+--*/
 {
-   if (abs(b - a) > INTERP_MAX_STEP) return b;
-   return a + ((b - a) * num + (b > a ? den / 2 : -den / 2)) / den;
+   if (abs(b - a) > INTERP_MAX_STEP) return b * s;
+   return a * s + ((b - a) * s * num + (b > a ? den / 2 : -den / 2)) / den;
+}
+
+static int
+PAL_InterpCeil(
+   int  v,
+   int  s,
+   int *piSub
+)
+/*++
+  高清像素坐标 v 拆成「原版像素（向上取整）+ 往左上挪的高清像素（-(s-1)..0）」。
+--*/
+{
+   int q = v >= 0 ? (v + s - 1) / s : -(-v / s);
+   *piSub = v - q * s;
+   return q;
 }
 
 static VOID
@@ -663,21 +739,31 @@ PAL_InterpRender(
 --*/
 {
    static INTERPSTATE  mid;
-   int                 i;
+   const int           s = VIDEO_HD_Scale();
+   int                 i, cx, cy;
 
    PAL_InterpCapture(&s_interpSave);
    mid = s_interpCur;
-   mid.vx = PAL_InterpLerp(s_interpPrev.vx, s_interpCur.vx, num, den);
-   mid.vy = PAL_InterpLerp(s_interpPrev.vy, s_interpCur.vy, num, den);
+   //
+   // 位置按高清像素算：镜头取整到原版像素（向下），多出来的部分让地图、人物各自往左上挪。
+   // 人物按「在屏幕上的位置」取整，不跟镜头的零头一起抖。
+   //
+   memset(&s_sub, 0, sizeof(s_sub));
+   cx = PAL_InterpLerp(s_interpPrev.vx, s_interpCur.vx, num, den, s);
+   cy = PAL_InterpLerp(s_interpPrev.vy, s_interpCur.vy, num, den, s);
+   mid.vx = -PAL_InterpCeil(-cx, s, &s_sub.camX);
+   mid.vy = -PAL_InterpCeil(-cy, s, &s_sub.camY);
    for (i = 0; i < mid.nParty && i < s_interpPrev.nParty; i++)
    {
-      mid.px[i] = PAL_InterpLerp(s_interpPrev.px[i], s_interpCur.px[i], num, den);
-      mid.py[i] = PAL_InterpLerp(s_interpPrev.py[i], s_interpCur.py[i], num, den);
+      mid.px[i] = PAL_InterpCeil(PAL_InterpLerp(s_interpPrev.px[i], s_interpCur.px[i], num, den, s), s, &s_sub.rgParty[i][0]);
+      mid.py[i] = PAL_InterpCeil(PAL_InterpLerp(s_interpPrev.py[i], s_interpCur.py[i], num, den, s), s, &s_sub.rgParty[i][1]);
    }
+   s_sub.iEvtFirst = mid.iEvtFirst;
+   s_sub.nEvt = mid.nEvt;
    for (i = 0; i < mid.nEvt; i++)
    {
-      mid.ex[i] = PAL_InterpLerp(s_interpPrev.ex[i], s_interpCur.ex[i], num, den);
-      mid.ey[i] = PAL_InterpLerp(s_interpPrev.ey[i], s_interpCur.ey[i], num, den);
+      mid.ex[i] = mid.vx + PAL_InterpCeil(PAL_InterpLerp(s_interpPrev.ex[i], s_interpCur.ex[i], num, den, s) - cx, s, &s_sub.rgEvt[i][0]);
+      mid.ey[i] = mid.vy + PAL_InterpCeil(PAL_InterpLerp(s_interpPrev.ey[i], s_interpCur.ey[i], num, den, s) - cy, s, &s_sub.rgEvt[i][1]);
    }
 
    PAL_InterpApply(&mid);
@@ -685,6 +771,7 @@ PAL_InterpRender(
    g_fInterpInternal = TRUE;
    VIDEO_UpdateScreen(NULL);
    g_fInterpInternal = FALSE;
+   memset(&s_sub, 0, sizeof(s_sub));
    PAL_InterpApply(&s_interpSave);
    s_fInterpDirty = TRUE;
 }
@@ -700,10 +787,10 @@ PAL_ShowScene(
 {
    BOOL  fFade = gpGlobals->fNeedToFadeIn;
    BOOL  fCan, fMoved = FALSE;
-   Uint64 now;
+   BOOL  fWas = g_fInterpActive || s_fInterpChain;
+   Uint64 now, due;
    int   i;
 
-   PAL_MakeScene();
    now = SDL_GetTicks();
 
    s_interpPrev = s_interpCur;
@@ -734,19 +821,58 @@ PAL_ShowScene(
 
    if (!fCan || !fMoved)
    {
+      PAL_MakeScene();
       VIDEO_UpdateScreen(NULL);
       g_fInterpActive = FALSE;
+      s_fInterpChain = FALSE;
       return;
    }
 
    //
-   // 先上屏上一帧的位置（接着上一段补画的终点），再把画布画回真实状态，后面接着画对话框、菜单都对。
+   // 匀速（2026-12-21）：逻辑帧名义上 100 毫秒一步，实际来的时刻前后差几毫秒到十几毫秒。按实际间隔走，
+   // 每一步的速度都不一样，看着一顿一顿；接着上一步的预定时刻排，差得不多就当它准点。
    //
-   PAL_InterpRender(0, 1);
+   if (abs(s_iInterpSpan - FRAME_TIME) <= INTERP_JITTER) s_iInterpSpan = FRAME_TIME;
+   due = s_qwInterpStart + s_iInterpSpan;
+   s_qwInterpStart = (fWas && now + INTERP_JITTER >= due && now <= due + INTERP_JITTER) ? due : now;
+   s_fInterpChain = TRUE;
+
+   //
+   // 先上屏这一步开头的位置（接着上一段补画的终点），再把画布画回真实状态，后面接着画对话框、菜单都对。
+   //
+   PAL_InterpRender(now > s_qwInterpStart ? (int)(now - s_qwInterpStart) : 0, s_iInterpSpan);
    PAL_MakeScene();
    s_fInterpDirty = FALSE;
    s_qwInterpTick = now;
    g_fInterpActive = TRUE;
+}
+
+static int
+PAL_InterpTickMS(
+   VOID
+)
+/*++
+  两次补画至少隔多久（毫秒）。出帧本来就等屏幕刷新：刷新率不超过 90 赫兹时几乎不用自己等，每次刷新补一帧，
+  间隔最匀；更高的刷新率隔一次刷新补一帧（120 赫兹 = 60 帧），省电。
+--*/
+{
+#if SDL_VERSION_ATLEAST(3,0,0)
+   extern SDL_Window *gpWindow;
+   static Uint64 s_qwChecked = 0;
+   static int    s_iTick = INTERP_TICK_MS;
+   Uint64        now = SDL_GetTicks();
+
+   if (s_qwChecked == 0 || now - s_qwChecked > 2000)      // 换屏、省电模式会变，隔两秒看一次
+   {
+      const SDL_DisplayMode *pMode = gpWindow ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(gpWindow)) : NULL;
+      float                  hz = pMode ? pMode->refresh_rate : 0.0f;
+      s_qwChecked = now;
+      s_iTick = (hz < 20.0f) ? INTERP_TICK_MS : (hz <= 91.0f) ? 3 : (int)(2000.0f / hz) - 3;
+   }
+   return s_iTick;
+#else
+   return INTERP_TICK_MS;
+#endif
 }
 
 VOID
@@ -759,14 +885,14 @@ PAL_InterpTick(
 
    if (!g_fInterpActive) return;
    now = SDL_GetTicks();
-   if (now - s_qwInterpTick < INTERP_TICK_MS) return;
+   if (now - s_qwInterpTick < (Uint64)PAL_InterpTickMS()) return;
    s_qwInterpTick = now;
 
    //
    // 不补画到终点：下一帧上屏的就是这一帧的位置（PAL_ShowScene 先上屏上一帧位置），补到终点会和它重复一帧。
    // 逻辑帧来晚了（超过一个间隔），就停在最后补画的位置等它。
    //
-   t = (int)(now - s_qwInterpShow);
+   t = now > s_qwInterpStart ? (int)(now - s_qwInterpStart) : 0;
    if (t >= s_iInterpSpan)
    {
       g_fInterpActive = FALSE;
@@ -775,7 +901,9 @@ PAL_InterpTick(
    //
    // 补一帧要花的时间会拖到下一个逻辑帧，就不补了：插帧只能让画面更顺，不能让游戏变慢（慢手机上自动少补几帧）。
    //
-   if (t + s_iInterpCost >= s_iInterpSpan)
+   // 晚十毫秒以内没关系：主循环按预定时刻排下一帧，会自己追回来；太早停，每一步末尾就空一拍（2026-12-21）。
+   //
+   if (t + s_iInterpCost >= s_iInterpSpan + 10)
    {
       return;
    }

@@ -49,6 +49,9 @@ VOID   PAL_TouchTargetPick(int i);
 BOOL   PAL_TouchTargetTake(int *pi);
 VOID   PAL_TouchTargetAdd(int x, int y, int w, int h, VOID (*fn)(int), int arg);
 BOOL   PAL_TouchHitTest(float nx, float ny);
+VOID   PAL_TouchHover(float nx, float ny);      // 鼠标移过：指到哪项就高亮哪项，不确认
+BOOL   PAL_TouchTargetsShown(VOID);
+DWORD  PAL_TouchKey(VOID);                      // 点选回调的结果当哪个键：点 = 确认，鼠标移过 = 不按键
 VOID   PAL_ModernGridMenuSetTouch(VOID (*fn)(int), int base);
 
 #endif

@@ -21,6 +21,9 @@
 
 #include "main.h"
 #include <math.h>
+#if defined(PAL_OHOS_PAD) && PAL_OHOS_PAD
+#include "ohos_pad.h"
+#endif
 
 volatile PALINPUTSTATE   g_InputState;
 #if PAL_HAS_JOYSTICKS
@@ -88,7 +91,115 @@ static const int g_KeyMap[][2] = {
    { SDLK_q,         kKeyFlee },
    { SDLK_f,         kKeyForce },
    { SDLK_s,         kKeyStatus }
+#if defined(PAL_WASD) && PAL_WASD
+   ,
+   { SDLK_C,         kKeyStatus },          // W / A / S / D 在战斗外是方向键，状态和装备另外给两个键
+   { SDLK_V,         kKeyThrowItem }
+#endif
 };
+
+#if defined(PAL_OHOS_PAD) && PAL_OHOS_PAD
+//
+// 手柄（2026-12-22，鸿蒙）。十字键和左摇杆并进方向键（同一套按下 / 松开 / 连按），所以系统要是把十字键同时
+// 当键盘方向键发过来，也不会动两下。其余的键：
+//   A = 确认 / 调查，B = 返回 / 菜单，START = 菜单，SELECT（主页键）= 状态
+//   地图上：X = 使用物品，Y = 仙术，L2 = 装备，R2 = 状态；列表里：L1 / R1 = 翻页
+//   战斗中：X = 重复上次，Y = 自动选招，L1 = 防御，R1 = 自动战斗，L2 = 投掷，R2 = 使用物品
+//
+static struct
+{
+   Uint32   uDown;            // 上次读到的
+   int      iStick;           // 左摇杆正按着哪个方向键（kPadUp / Down / Left / Right），0 = 没推
+} g_Pad;
+
+static VOID
+PAL_PadUpdate(
+   VOID
+)
+{
+   static const struct { Uint32 pad; int map, battle; } rgButton[] =
+   {
+      { kPadA,      kKeySearch,    kKeySearch },
+      { kPadB,      kKeyMenu,      kKeyMenu },
+      { kPadStart,  kKeyMenu,      kKeyMenu },
+      { kPadSelect, kKeyStatus,    kKeyStatus },
+      { kPadX,      kKeyUseItem,   kKeyRepeat },
+      { kPadY,      kKeyForce,     kKeyForce },
+      { kPadL1,     kKeyPgUp,      kKeyPgUp | kKeyDefend },
+      { kPadR1,     kKeyPgDn,      kKeyPgDn | kKeyAuto },
+      { kPadL2,     kKeyThrowItem, kKeyThrowItem },
+      { kPadR2,     kKeyStatus,    kKeyUseItem },
+   };
+   static BOOL fInit = FALSE, fSteering = FALSE;
+   float       x = 0.0f, y = 0.0f, len;
+   Uint32      now, pressed;
+   int         i;
+
+   if (!fInit)
+   {
+      fInit = TRUE;
+      UTIL_OHOSPadInit();
+   }
+   now = UTIL_OHOSPadRead(&pressed, &x, &y);
+   pressed |= now & ~g_Pad.uDown;          // 扳机按轴报的没有「按下」事件
+   for (i = 0; i < (int)SDL_arraysize(rgButton); i++)
+   {
+      if (pressed & rgButton[i].pad)
+      {
+         g_InputState.dwKeyPress |= (gpGlobals != NULL && gpGlobals->fInBattle) ? rgButton[i].battle : rgButton[i].map;
+      }
+   }
+   g_Pad.uDown = now;
+
+   //
+   // 左摇杆 → 方向键。上 / 右 / 下 / 左 和键盘一致（上 = 往右上走……），斜推就是那个斜方向；
+   // 分界处留 10 度余量，推在两个方向中间时不会来回跳
+   //
+   len = SDL_sqrtf(x * x + y * y);
+   if (len < (g_Pad.iStick ? 0.30f : 0.40f))
+   {
+      g_Pad.iStick = 0;
+   }
+   else
+   {
+      static const int rgDir[4] = { kPadUp, kPadRight, kPadDown, kPadLeft };
+      float a = SDL_atan2f(y, x) * 57.29578f + 105.0f;       // 上键的范围：-105 度 .. -15 度
+      int   k;
+      if (a < 0.0f) a += 360.0f;
+      if (a >= 360.0f) a -= 360.0f;
+      k = SDL_clamp((int)(a / 90.0f), 0, 3);
+      if (g_Pad.iStick != 0 && g_Pad.iStick != rgDir[k])
+      {
+         float in = a - k * 90.0f;
+         if (in < 10.0f && g_Pad.iStick == rgDir[(k + 3) % 4]) k = (k + 3) % 4;
+         else if (in > 80.0f && g_Pad.iStick == rgDir[(k + 1) % 4]) k = (k + 1) % 4;
+      }
+      g_Pad.iStick = rgDir[k];
+   }
+   if (g_Pad.iStick != 0)
+   {
+      fSteering = TRUE;
+      g_InputState.fSteer = TRUE;
+      g_InputState.flSteerX = x;
+      g_InputState.flSteerY = y;
+   }
+   else if (fSteering)
+   {
+      fSteering = FALSE;
+      g_InputState.fSteer = FALSE;
+   }
+}
+
+static BOOL
+PAL_PadArrow(
+   int   key
+)
+{
+   Uint32 b = g_Pad.uDown | (Uint32)g_Pad.iStick;
+   return ((key & kKeyUp) && (b & kPadUp)) || ((key & kKeyDown) && (b & kPadDown)) ||
+      ((key & kKeyLeft) && (b & kPadLeft)) || ((key & kKeyRight) && (b & kPadRight));
+}
+#endif
 
 #if PAL_HAS_JOYSTICKS
 static VOID
@@ -307,6 +418,7 @@ PAL_UpdateKeyboardState(
 --*/
 {
    static DWORD   rgdwKeyLastTime[sizeof(g_KeyMap) / sizeof(g_KeyMap[0])] = {0};
+   static int     rgiKeyPressed[sizeof(g_KeyMap) / sizeof(g_KeyMap[0])] = {0};    // 按下时当成了哪个键
    LPCBYTE        keyState = (LPCBYTE)SDL_GetKeyboardState(NULL);
    int            i;
    DWORD          dwCurrentTime = SDL_GetTicks();
@@ -317,14 +429,44 @@ PAL_UpdateKeyboardState(
    for (i = 0; i < sizeof(g_KeyMap) / sizeof(g_KeyMap[0]); i++)
    {
 #if SDL_VERSION_ATLEAST(3,0,0)
-      if (keyState[SDL_GetScancodeFromKey(g_KeyMap[i][0], &mod)])
+      BOOL fDown = keyState[SDL_GetScancodeFromKey(g_KeyMap[i][0], &mod)];
+#if defined(PAL_OHOS_PAD) && PAL_OHOS_PAD
+      if (g_KeyMap[i][0] == SDLK_UP || g_KeyMap[i][0] == SDLK_DOWN || g_KeyMap[i][0] == SDLK_LEFT || g_KeyMap[i][0] == SDLK_RIGHT)
+      {
+         fDown = fDown || PAL_PadArrow(g_KeyMap[i][1]);
+      }
+#endif
+      if (fDown)
 #else
       if (keyState[SDL_GetScancodeFromKey(g_KeyMap[i][0])])
 #endif
       {
          if (dwCurrentTime > rgdwKeyLastTime[i])
          {
-            PAL_KeyDown(g_KeyMap[i][1], (rgdwKeyLastTime[i] != 0));
+            if (rgdwKeyLastTime[i] == 0)
+            {
+               rgiKeyPressed[i] = g_KeyMap[i][1];
+#if defined(PAL_WASD) && PAL_WASD
+               if (gpGlobals != NULL && !gpGlobals->fInBattle)
+               {
+                  switch (g_KeyMap[i][0])
+                  {
+                  case SDLK_w: rgiKeyPressed[i] = kKeyUp; break;
+                  case SDLK_a: rgiKeyPressed[i] = kKeyLeft; break;
+                  case SDLK_s: rgiKeyPressed[i] = kKeyDown; break;
+                  case SDLK_d: rgiKeyPressed[i] = kKeyRight; break;
+                  }
+               }
+#endif
+            }
+            PAL_KeyDown(rgiKeyPressed[i], (rgdwKeyLastTime[i] != 0));
+#if defined(PAL_ARROW_REPEAT) && PAL_ARROW_REPEAT
+            if (rgiKeyPressed[i] & (kKeyUp | kKeyDown | kKeyLeft | kKeyRight | kKeyPgUp | kKeyPgDn))
+            {
+               rgdwKeyLastTime[i] = dwCurrentTime + (rgdwKeyLastTime[i] == 0 ? 400 : 120);      // 长列表按住就一直翻
+            }
+            else
+#endif
             if (gConfig.fEnableKeyRepeat)
             {
                rgdwKeyLastTime[i] = dwCurrentTime + (rgdwKeyLastTime[i] == 0 ? 200 : 75);
@@ -339,7 +481,7 @@ PAL_UpdateKeyboardState(
       {
          if (rgdwKeyLastTime[i] != 0)
          {
-            PAL_KeyUp(g_KeyMap[i][1]);
+            PAL_KeyUp(rgiKeyPressed[i]);
             rgdwKeyLastTime[i] = 0;
          }
       }
@@ -411,6 +553,7 @@ PAL_KeyboardEventFilter(
       {
          VIDEO_SaveScreenshot();
       }
+#if !defined(PAL_NO_CRT_KEY) || !PAL_NO_CRT_KEY
       else if (lpEvent->key.keysym.sym == SDLK_C && VIDEO_HD_Available())
       {
          //
@@ -418,6 +561,7 @@ PAL_KeyboardEventFilter(
          //
          VIDEO_HD_SetCRT(!VIDEO_HD_CRT());
       }
+#endif
       else if (lpEvent->key.keysym.sym == SDLK_TAB && VIDEO_HD_Available())
       {
          //
@@ -1072,15 +1216,48 @@ PAL_MTAspect(
    return (h > 0) ? (float)w / h : 1.6f;
 }
 
+//
+// 窗口归一化坐标 → 画面（视口）归一化坐标。画面铺满窗口时两者一样；窗口比例刚变、画布还没换时
+// 画面四周有黑边，菜单钮和列表项都画在画面里，判定要跟着画面走。
+//
+static VOID
+PAL_MTToView(
+   float  x,
+   float  y,
+   float *px,
+   float *py
+)
+{
+   float w = gfTouchXMax - gfTouchXMin, h = gfTouchYMax - gfTouchYMin;
+   *px = (w > 0.01f) ? (x - gfTouchXMin) / w : x;
+   *py = (h > 0.01f) ? (y - gfTouchYMin) / h : y;
+}
+
+static BOOL
+PAL_MTOnMenuButton(
+   float  vx,
+   float  vy,
+   float  slack
+)
+{
+   // 按钮大小按画面高度算：画面越方，占的宽度比例越大（VIDEO_MakeTouchMenuButton，左缘在离右边 0.135 倍高处）
+   float a = (float)g_iCanvasW / g_iCanvasH;
+   return vx > SDL_min(MT_MENU_X, 1.0f - 0.16f / a) - slack && vy < MT_MENU_Y + slack;
+}
+
 static VOID
 PAL_ModernTouch(
    const SDL_Event *e
 )
 {
-   float a = PAL_MTAspect();
+   float a = PAL_MTAspect(), vx, vy;
+   PAL_MTToView(e->tfinger.x, e->tfinger.y, &vx, &vy);
    switch (e->type)
    {
    case SDL_EVENT_FINGER_DOWN:
+#if defined(PAL_OHOS_MOUSE) && PAL_OHOS_MOUSE
+      UTIL_OHOSNoteTouch();      // 鸿蒙 PC：摸到触摸屏就显示菜单钮
+#endif
       if (g_MT.id == 0)
       {
          g_MT.id = e->tfinger.fingerID;
@@ -1088,7 +1265,7 @@ PAL_ModernTouch(
          g_MT.y0 = g_MT.sy = g_MT.y = e->tfinger.y;
          g_MT.t0 = SDL_GetTicks();
          g_MT.fDrag = g_MT.fTwo = FALSE;
-         g_MT.fMenuBtn = (e->tfinger.x > MT_MENU_X && e->tfinger.y < MT_MENU_Y);
+         g_MT.fMenuBtn = PAL_MTOnMenuButton(vx, vy, 0.0f);
       }
       else if (g_MT.id2 == 0 && !g_MT.fDrag)
       {
@@ -1114,6 +1291,11 @@ PAL_ModernTouch(
             if (dx * dx + dy * dy > MT_DEAD * MT_DEAD)
             {
                g_InputState.dir = (dx >= 0) ? ((dy < 0) ? kDirNorth : kDirEast) : ((dy < 0) ? kDirWest : kDirSouth);
+#if defined(PAL_CLICK_MOVE) && PAL_CLICK_MOVE
+               g_InputState.fSteer = TRUE;
+               g_InputState.flSteerX = dx;
+               g_InputState.flSteerY = dy;
+#endif
             }
             // 菜单：按轴向，每滑一段发一次键
             if (sdx * sdx + sdy * sdy > MT_STEP * MT_STEP)
@@ -1139,19 +1321,26 @@ PAL_ModernTouch(
       if (e->tfinger.fingerID != g_MT.id) break;
       if (e->type == SDL_EVENT_FINGER_UP)
       {
-         if (g_MT.fMenuBtn && !g_MT.fTwo && e->tfinger.x > MT_MENU_X - 0.04f && e->tfinger.y < MT_MENU_Y + 0.04f)
+         if (g_MT.fMenuBtn && !g_MT.fTwo && PAL_MTOnMenuButton(vx, vy, 0.04f))
          {
             g_InputState.dwKeyPress |= kKeyMenu;
          }
          else if (!g_MT.fTwo && !g_MT.fDrag && SDL_GetTicks() - g_MT.t0 < MT_TAP_MS)
          {
-            if (!PAL_TouchHitTest(e->tfinger.x, e->tfinger.y))
+            if (!PAL_TouchHitTest(vx, vy)
+#if defined(PAL_CLICK_MOVE) && PAL_CLICK_MOVE
+               && !PAL_ClickMoveTo(vx, vy, FALSE)
+#endif
+               )
             {
                g_InputState.dwKeyPress |= kKeySearch;
             }
          }
       }
       g_InputState.dir = kDirUnknown;
+#if defined(PAL_CLICK_MOVE) && PAL_CLICK_MOVE
+      g_InputState.fSteer = FALSE;
+#endif
       g_MT.id = 0;
       g_MT.fDrag = g_MT.fTwo = g_MT.fMenuBtn = FALSE;
       break;
@@ -1314,6 +1503,125 @@ PAL_AppEventWatch(
 }
 #endif
 
+#if defined(PAL_OHOS_MOUSE) && PAL_OHOS_MOUSE && SDL_VERSION_ATLEAST(3,0,0)
+//
+// 鸿蒙 PC（2in1）的鼠标（2026-12-13）。原版九宫格鼠标在高清满屏画布上对不上，所以单独处理：
+//   - 在地图上左键点一下：自动寻路走过去；点人物 / 物品就走到跟前调查；点主角自己 = 调查面前（play.c PAL_ClickMove）。
+//   - 其它地方左键轻点（没怎么动、不到 0.25 秒）：和触屏轻点一样——点到现代列表 / 战斗指令就直接选中确认（PAL_TouchHitTest），
+//     否则 = 确认 / 调查 / 下一句。
+//   - 按住左键：朝光标走，会绕开障碍，松开停。
+//   - 移到菜单、列表、敌人上：跟着高亮，不用先按方向键。菜单开着时点空白处不算确认。
+//   - 右键 / 侧键「后退」：菜单 / 返回。滚轮：上 / 下（菜单换项；地图上不管，免得打断自动走）。
+// 触屏合成出来的鼠标事件（which == SDL_TOUCH_MOUSEID）不处理，由 PAL_ModernTouch 管。
+//
+#define OM_HOLD_MS   250
+
+static struct
+{
+   BOOL     fDown, fWalk;
+   float    x0, y0;
+   Uint64   t0;
+} g_OM;
+
+static VOID
+PAL_OHOSMouseDir(
+   float nx,
+   float ny
+)
+{
+   float vx, vy;
+   PAL_MTToView(nx, ny, &vx, &vy);
+   PAL_ClickMoveTo(vx, vy, TRUE);
+}
+
+static VOID
+PAL_OHOSMouseEventFilter(
+   const SDL_Event *e
+)
+{
+   int w = 1, h = 1;
+   float nx, ny;
+   if (gpWindow) SDL_GetWindowSize(gpWindow, &w, &h);
+   if (w <= 0 || h <= 0) return;
+   switch (e->type)
+   {
+   case SDL_EVENT_MOUSE_BUTTON_DOWN:
+      if (e->button.which == SDL_TOUCH_MOUSEID) return;
+      nx = e->button.x / w; ny = e->button.y / h;
+      if (e->button.button == SDL_BUTTON_LEFT)
+      {
+         g_OM.fDown = TRUE;
+         g_OM.fWalk = FALSE;
+         g_OM.x0 = nx; g_OM.y0 = ny;
+         g_OM.t0 = SDL_GetTicks();
+      }
+      else if (e->button.button == SDL_BUTTON_RIGHT || e->button.button == SDL_BUTTON_X1)
+      {
+         g_InputState.dwKeyPress |= kKeyMenu;
+      }
+      break;
+
+   case SDL_EVENT_MOUSE_MOTION:
+      if (e->motion.which == SDL_TOUCH_MOUSEID) return;
+      nx = e->motion.x / w; ny = e->motion.y / h;
+      if (!g_OM.fDown)
+      {
+         float vx, vy;
+         PAL_MTToView(nx, ny, &vx, &vy);
+         PAL_TouchHover(vx, vy);
+         return;
+      }
+      if (!g_OM.fWalk)
+      {
+         float dx = (nx - g_OM.x0) * PAL_MTAspect(), dy = ny - g_OM.y0;
+         if (dx * dx + dy * dy > MT_DEAD * MT_DEAD) g_OM.fWalk = TRUE;
+      }
+      if (g_OM.fWalk) PAL_OHOSMouseDir(nx, ny);
+      break;
+
+   case SDL_EVENT_MOUSE_BUTTON_UP:
+      if (e->button.which == SDL_TOUCH_MOUSEID || e->button.button != SDL_BUTTON_LEFT || !g_OM.fDown) return;
+      nx = e->button.x / w; ny = e->button.y / h;
+      if (!g_OM.fWalk && SDL_GetTicks() - g_OM.t0 < OM_HOLD_MS)
+      {
+         float vx, vy;
+         PAL_MTToView(nx, ny, &vx, &vy);
+         if (UTIL_OHOSTouchUI() && PAL_MTOnMenuButton(vx, vy, 0.0f))
+            g_InputState.dwKeyPress |= kKeyMenu;
+         else if (!PAL_TouchHitTest(vx, vy) && !PAL_ClickMoveTo(vx, vy, FALSE) && !PAL_TouchTargetsShown())
+            g_InputState.dwKeyPress |= kKeySearch;
+      }
+      if (g_OM.fWalk || SDL_GetTicks() - g_OM.t0 >= OM_HOLD_MS) PAL_ClickMoveRelease();
+      g_OM.fDown = g_OM.fWalk = FALSE;
+      break;
+
+   case SDL_EVENT_MOUSE_WHEEL:
+      if (e->wheel.which == SDL_TOUCH_MOUSEID || PAL_ClickMoveOnMap()) return;
+      if (e->wheel.y > 0) g_InputState.dwKeyPress |= kKeyUp;
+      else if (e->wheel.y < 0) g_InputState.dwKeyPress |= kKeyDown;
+      break;
+   }
+}
+
+VOID
+PAL_OHOSMouseTick(
+   VOID
+)
+{
+   //
+   // 按住不动超过 0.25 秒也算「走」：朝光标走（光标位置每帧取一次）
+   //
+   if (g_OM.fDown && !g_OM.fWalk && SDL_GetTicks() - g_OM.t0 >= OM_HOLD_MS)
+   {
+      float mx, my;
+      int w = 1, h = 1;
+      SDL_GetMouseState(&mx, &my);
+      if (gpWindow) SDL_GetWindowSize(gpWindow, &w, &h);
+      if (w > 0 && h > 0) PAL_OHOSMouseDir(mx / w, my / h);
+   }
+}
+#endif
+
 static int SDLCALL
 PAL_EventFilter(
    const SDL_Event       *lpEvent
@@ -1379,6 +1687,9 @@ PAL_EventFilter(
 
    PAL_KeyboardEventFilter(lpEvent);
    PAL_MouseEventFilter(lpEvent);
+#if defined(PAL_OHOS_MOUSE) && PAL_OHOS_MOUSE && SDL_VERSION_ATLEAST(3,0,0)
+   PAL_OHOSMouseEventFilter(lpEvent);
+#endif
    PAL_JoystickEventFilter(lpEvent);
    PAL_TouchEventFilter(lpEvent);
 
@@ -1550,6 +1861,9 @@ PAL_ProcessEvent(
       while (PAL_PollEvent(NULL));
    }
 
+#if defined(PAL_OHOS_PAD) && PAL_OHOS_PAD
+   PAL_PadUpdate();
+#endif
    PAL_UpdateKeyboardState();
 #if PAL_HAS_JOYSTICKS
    if(g_InputState.joystickNeedUpdate)
@@ -1557,6 +1871,9 @@ PAL_ProcessEvent(
 #endif
 #if PAL_HAS_TOUCH
    PAL_TouchRepeatCheck();
+#endif
+#if defined(PAL_OHOS_MOUSE) && PAL_OHOS_MOUSE && SDL_VERSION_ATLEAST(3,0,0)
+   PAL_OHOSMouseTick();
 #endif
 
    PAL_AutoTick();

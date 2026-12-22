@@ -458,7 +458,7 @@ PAL_BattleUIMiscMenuUpdate(
    //
    {
       int t = PAL_ModernListTakeTouch();
-      if (t >= 0 && t <= 4) { g_iCurMiscMenuItem = t; g_InputState.dwKeyPress = kKeySearch; }
+      if (t >= 0 && t <= 4) { g_iCurMiscMenuItem = t; if (PAL_TouchKey()) g_InputState.dwKeyPress = kKeySearch; }
    }
 
    //
@@ -558,7 +558,7 @@ PAL_BattleUIMiscItemSubMenuUpdate(
    //
    {
       int t = PAL_ModernListTakeTouch();
-      if (t == 0 || t == 1) { g_iCurSubMenuItem = t; g_InputState.dwKeyPress = kKeySearch; }
+      if (t == 0 || t == 1) { g_iCurSubMenuItem = t; if (PAL_TouchKey()) g_InputState.dwKeyPress = kKeySearch; }
    }
 
    //
@@ -1606,7 +1606,7 @@ PAL_BattleUIUpdate(
       if (PAL_TouchTargetTake(&j) && j >= 0 && j < MAX_ENEMIES_IN_TEAM && g_Battle.rgEnemy[j].wObjectID != 0)
       {
          g_Battle.UI.iSelectedIndex = j;
-         g_InputState.dwKeyPress = kKeySearch;
+         if (PAL_TouchKey()) g_InputState.dwKeyPress = kKeySearch;
       }
       for (i = 0; i < MAX_ENEMIES_IN_TEAM; i++)
       {
@@ -1691,7 +1691,7 @@ PAL_BattleUIUpdate(
       if (PAL_TouchTargetTake(&j) && j >= 0 && j <= gpGlobals->wMaxPartyMemberIndex)
       {
          g_Battle.UI.iSelectedIndex = j;
-         g_InputState.dwKeyPress = kKeySearch;
+         if (PAL_TouchKey()) g_InputState.dwKeyPress = kKeySearch;
       }
       for (i = 0; i <= gpGlobals->wMaxPartyMemberIndex; i++)
       {

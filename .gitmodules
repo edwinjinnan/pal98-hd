@@ -10,3 +10,13 @@
 [submodule "scripts"]
 	path = scripts
 	url = ../scripts.git
+[submodule "3rd/dav1d"]
+	path = 3rd/dav1d
+	url = https://github.com/videolan/dav1d.git
+	branch = master
+[submodule "3rd/libwebp"]
+	path = 3rd/libwebp
+	url = https://github.com/webmproject/libwebp.git
+[submodule "3rd/SDL-harmonyos"]
+	path = 3rd/SDL-harmonyos
+	url = https://github.com/libsdl-org/SDL.git

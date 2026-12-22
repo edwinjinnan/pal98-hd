@@ -94,6 +94,14 @@ VIDEO_Startup(
    VOID
 );
 
+//
+// 窗口比例变了就重定满屏画布（平台定义了 PAL_LIVE_CANVAS 才起作用）。返回 TRUE 时要整屏重画。
+//
+BOOL
+VIDEO_RefitCanvas(
+   BOOL            fNow
+);
+
 VOID
 VIDEO_Shutdown(
    VOID

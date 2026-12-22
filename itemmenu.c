@@ -36,7 +36,7 @@ PAL_ItemMenuTouch(
    if (idx >= 0 && idx < g_iNumInventory)
    {
       gpGlobals->iCurInvMenuItem = idx;          // 点一下就选中并确认
-      g_InputState.dwKeyPress |= kKeySearch;
+      g_InputState.dwKeyPress |= PAL_TouchKey();
    }
 }
 

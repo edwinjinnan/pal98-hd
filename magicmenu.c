@@ -40,7 +40,7 @@ PAL_MagicMenuTouch(
    if (idx >= 0 && idx < g_iNumMagic)
    {
       g_iCurrentItem = idx;                      // 点一下就选中并确认
-      g_InputState.dwKeyPress |= kKeySearch;
+      g_InputState.dwKeyPress |= PAL_TouchKey();
    }
 }
 

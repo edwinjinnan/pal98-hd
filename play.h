@@ -51,6 +51,59 @@ PAL_Search(
    VOID
 );
 
+//
+// 点击走路（PAL_CLICK_MOVE 的平台）
+//
+BOOL
+PAL_ClickMoveTo(
+   float    fx,
+   float    fy,
+   BOOL     fHold
+);
+
+//
+// 地图上现在能点（不是菜单、对话、战斗）。
+//
+BOOL
+PAL_ClickMoveOnMap(
+   VOID
+);
+
+BOOL
+PAL_ClickMoveOnLink(
+   VOID
+);
+
+VOID
+PAL_ClickMoveResume(
+   VOID
+);
+
+VOID
+PAL_ClickMoveRelease(
+   VOID
+);
+
+VOID
+PAL_ClickMoveCancel(
+   VOID
+);
+
+VOID
+PAL_ClickMoveSetIdle(
+   BOOL     fIdle
+);
+
+VOID
+PAL_ClickMoveFrame(
+   VOID
+);
+
+VOID
+PAL_ClickMoveFrameEnd(
+   VOID
+);
+
 VOID
 PAL_StartFrame(
    VOID
