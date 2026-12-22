@@ -458,9 +458,17 @@ INT_PTR CALLBACK LauncherDialogProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPAR
 
 typedef LANGID(__stdcall *GETLANGUAGEID)(void);
 
+#ifdef PAL_HAS_HD_PACK
+extern "C" bool HD_InstallOnStartup(void);   // hdinstall.cpp
+#endif
+
 extern "C" int UTIL_Platform_Startup(int argc, char *argv[]) {
 	// Disable IME
 	ImmDisableIME(0);
+
+#ifdef PAL_HAS_HD_PACK
+	if (!HD_InstallOnStartup()) exit(1);
+#endif
 
 	// Defaults log to debug output
 	UTIL_LogAddOutputCallback([](LOGLEVEL, const char* str, const char*)->void {

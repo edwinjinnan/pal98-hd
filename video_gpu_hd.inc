@@ -3247,23 +3247,31 @@ VIDEO_GPU_HDShader(
    unsigned int         uiSPIRVLen,
    const unsigned char *pMSL,
    unsigned int         uiMSLLen,
+   const unsigned char *pDXIL,
+   unsigned int         uiDXILLen,
    SDL_GPUShaderStage   stage,
    Uint32               uiSamplers,
    Uint32               uiUniformBuffers
 )
 /*++
-  高清层着色器只编了 SPIR-V 和 MSL；只有 DXIL 的设备（Direct3D 12）上返回 NULL，高清层关闭。
+  Direct3D 12 要的 DXIL 只有 Windows 64 位版带（win32/build_deps.ps1 编出来）；没带的版本上返回 NULL，高清层关闭。
 --*/
 {
-   if (!(SDL_GetGPUShaderFormats(gGPU.pDevice) & (SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL)))
+   if (pDXIL == NULL && !(SDL_GetGPUShaderFormats(gGPU.pDevice) & (SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL)))
    {
       return NULL;
    }
-   return VIDEO_GPU_CreateShader(pSPIRV, uiSPIRVLen, pMSL, uiMSLLen, NULL, 0, stage, uiSamplers, uiUniformBuffers);
+   return VIDEO_GPU_CreateShader(pSPIRV, uiSPIRVLen, pMSL, uiMSLLen, pDXIL, uiDXILLen, stage, uiSamplers, uiUniformBuffers);
 }
 
+#ifdef PAL_HAS_HD_PACK
+# define HD_DXIL_BLOB(name) name##_dxil, sizeof(name##_dxil)
+#else
+# define HD_DXIL_BLOB(name) NULL, 0
+#endif
+
 #define VIDEO_GPU_HD_SHADER(name, stage, samplers, uniforms) \
-   VIDEO_GPU_HDShader(name##_spv, name##_spv_len, name##_msl, name##_msl_len, (stage), (samplers), (uniforms))
+   VIDEO_GPU_HDShader(name##_spv, name##_spv_len, name##_msl, name##_msl_len, HD_DXIL_BLOB(name), (stage), (samplers), (uniforms))
 
 static VOID VIDEO_GPU_DrawFullscreen(SDL_GPUCommandBuffer *pCommands, SDL_GPUTexture *pTarget,
    const SDL_Rect *pViewport, BOOL fClear, SDL_GPUGraphicsPipeline *pPipeline, SDL_GPUTexture *pImage,
