@@ -29,3 +29,5 @@
     hdc file send -b <包名> 仙剑98高清资源包.pal98pak data/storage/el2/base/files/   # 推进 files/，启动时自动导入
 
 `files/save/env.txt` 每行 `KEY=VALUE` 设成环境变量（引擎的 `SDLPAL_AUTO_*` 测试开关等）。日志：`hilog | grep pal98`。
+
+测试发现和资源包里待改的美术问题见 [FINDINGS-1007.md](FINDINGS-1007.md)。
