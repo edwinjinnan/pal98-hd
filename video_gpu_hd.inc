@@ -238,7 +238,7 @@ static struct
    } cfg[2];                       // [0] 白天，[1] 夜里（跟随游戏的夜晚调色板）
    int           lastVx, lastVy, gbufMap, gbufVx, gbufVy;
    int           subX, subY, gbufSubX, gbufSubY;       // 镜头不足一个原版像素的部分（高清像素，0..倍数-1）
-   BOOL          fSceneValid;
+   BOOL          fSceneShown;      // 屏幕上现在是地图场景（见 GPUSURFACE.fScene）
    int           rgGSlotChunk[HD_GSLOTS];     // 法线深度块纹理每个槽装的块号，-1 = 空
    Uint32        rgGSlotUse[HD_GSLOTS];
 } gHDMap = { -1, NULL, 0, NULL, 0, 0, -1 };
@@ -1193,9 +1193,10 @@ VIDEO_GPU_SetMapContext(
    gHDMap.iMap = iMapNum;
    if (iMapNum >= 0)
    {
+      GPUSURFACE *pEntry = VIDEO_GPU_FindSurface(pTarget);
       gHDMap.lastVx = iViewportX;
       gHDMap.lastVy = iViewportY;
-      gHDMap.fSceneValid = TRUE;
+      if (pEntry != NULL) pEntry->fScene = TRUE;
    }
    gHDMap.pBase = (const BYTE *)pTileSprite;
    gHDMap.len = (iTileSpriteSize > 0) ? (size_t)iTileSpriteSize : 0;
@@ -1986,7 +1987,7 @@ VIDEO_GPU_HDUpdateGBuf(
    SDL_GPUColorTargetInfo target;
    SDL_GPUCopyPass       *pCopyPass;
 
-   if (!gHDMap.fLit || !gHDMap.fSceneValid || gHD.pGBuf == NULL || (gpGlobals != NULL && gpGlobals->fInBattle))
+   if (!gHDMap.fLit || !gHDMap.fSceneShown || gHD.pGBuf == NULL || (gpGlobals != NULL && gpGlobals->fInBattle))
    {
       return FALSE;
    }

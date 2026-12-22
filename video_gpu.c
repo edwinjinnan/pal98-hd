@@ -91,6 +91,7 @@ typedef struct tagGPUSURFACE
    SDL_Surface          *pSurface;
    SDL_GPUTexture       *pTexture;
    SDL_GPUTexture       *pHD;      // 高清副本（RGBA，放大 gHD.iScale 倍），高清层关闭时为 NULL
+   BOOL                  fScene;   // 内容是地图场景（上面可以浮着小菜单、对话框），上屏时才打场景灯光；整屏图盖上去就不是了
    struct tagGPUSURFACE *pNext;
 } GPUSURFACE;
 
@@ -222,6 +223,8 @@ static SDL_GPUGraphicsPipeline *VIDEO_GPU_CreatePipeline(SDL_GPUShader *pFragmen
    SDL_GPUTextureFormat format, BOOL fBlend);
 static SDL_GPUTexture *VIDEO_GPU_CreateTexture(SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage,
    Uint32 uiWidth, Uint32 uiHeight);
+
+static GPUSURFACE *VIDEO_GPU_FindSurface(SDL_Surface *pSurface);
 
 #include "video_gpu_hd_shaders.h"
 #ifdef PAL_HAS_HD_PACK
@@ -1046,6 +1049,7 @@ VIDEO_GPU_WriteImage(
    pCopyPass = SDL_BeginGPUCopyPass(VIDEO_GPU_Commands());
    VIDEO_GPU_UploadRegion(pCopyPass, gGPU.pRing, uiOffset, pEntry->pTexture, 0, 0, pSurface->w, pSurface->h);
    SDL_EndGPUCopyPass(pCopyPass);
+   pEntry->fScene = FALSE;
 
    if (gHD.iScale)
    {
@@ -1273,7 +1277,10 @@ VIDEO_GPU_EndPartialImage(
 
 --*/
 {
-   VIDEO_GPU_AddInstance(VIDEO_GPU_FindSurface(pSurface), x, y, PARTIAL_WIDTH, PARTIAL_HEIGHT, 0, 0, kGPUDrawNormal, 0, 0);
+   GPUSURFACE *pTarget = VIDEO_GPU_FindSurface(pSurface);
+
+   VIDEO_GPU_AddInstance(pTarget, x, y, PARTIAL_WIDTH, PARTIAL_HEIGHT, 0, 0, kGPUDrawNormal, 0, 0);
+   pTarget->fScene = FALSE;      // 过场动画的一帧，不是地图场景
 
    //
    // The next image goes to the same part of the atlas.
@@ -1885,6 +1892,7 @@ VIDEO_GPU_Fill(
    if (pRect == NULL)
    {
       VIDEO_GPU_AddInstance(pTarget, 0, 0, pDst->w, pDst->h, 0, 0, kGPUDrawFill, 0, bColor);
+      pTarget->fScene = FALSE;
    }
    else if (pRect->w > 0 && pRect->h > 0)
    {
@@ -1986,6 +1994,10 @@ VIDEO_GPU_Blit(
       {
          VIDEO_GPU_HDCopy(pSource->pHD, &area, pTarget->pHD, &position);
       }
+      if (area.w == pDst->w && area.h == pDst->h)
+      {
+         pTarget->fScene = pSource->fScene;
+      }
    }
 
    return !gGPU.fVerify;
@@ -2042,6 +2054,7 @@ VIDEO_GPU_ShiftBackground(
    VIDEO_GPU_FlushBatch();
 
    SDL_zero(params);
+   pTarget->fScene = pSource->fScene;
    params.mode = kEffectShiftBackground;
    params.shift = iShift;
    VIDEO_GPU_RunEffect(pTarget, pSource->pTexture, pSource->pTexture, &params);
@@ -2132,6 +2145,7 @@ VIDEO_GPU_CrossFadeStep(
    VIDEO_GPU_CopyToScratch(pTarget, NULL);
 
    SDL_zero(params);
+   pTarget->fScene = pSource->fScene;      // 过渡一开始就按要变成的画面算
    params.mode = kEffectCrossFade;
    params.phase = iPhase;
    params.pitch = pDst->pitch;
@@ -2165,6 +2179,7 @@ VIDEO_GPU_SwitchStep(
    VIDEO_GPU_FlushBatch();
 
    SDL_zero(params);
+   pTarget->fScene = pSource->fScene;
    params.mode = kEffectSwitch;
    params.phase = iPhase;
    params.pitch = pDst->pitch;
@@ -2534,6 +2549,10 @@ VIDEO_GPU_WriteScreen(
    if (gHD.iScale)
    {
       VIDEO_GPU_HDCopy(pEntry->pHD, &area, gHD.pIndex, &position);
+   }
+   if (area.w == SCREEN_WIDTH && area.h == SCREEN_HEIGHT)
+   {
+      gHDMap.fSceneShown = pEntry->fScene;
    }
 
    if (gGPU.fVerify)
