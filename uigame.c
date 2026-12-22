@@ -695,7 +695,7 @@ PAL_SystemMenu(
 {
    LPBOX               lpMenuBox;
    WORD                wReturnValue;
-   int                 iSlot, i;
+   int                 iSlot, i, iDefault = 0;
    const SDL_Rect      rect = {40, 40, 280, 160};
 
    //
@@ -737,9 +737,16 @@ PAL_SystemMenu(
    lpMenuBox = PAL_CreateBox(PAL_XY(40, 60 - yShift), nSystemMenuItem - 1, PAL_MenuTextMaxWidth(rgItems, nSystemMenuItem) - 1, 0, TRUE);
 
    //
+   // 记下的是功能编号减一，不是第几行（经典版没有编号 6，两者对不上）：按编号找回上次停的那一行
+   //
+   for (i = 0; i < nSystemMenuItem; i++)
+      if (rgItems[i].wValue == gpGlobals->iCurSystemMenuItem + 1)
+         iDefault = i;
+
+   //
    // Perform the menu.
    //
-   wReturnValue = PAL_ReadMenu(PAL_SystemMenu_OnItemChange, rgItems, nSystemMenuItem, gpGlobals->iCurSystemMenuItem, MENUITEM_COLOR);
+   wReturnValue = PAL_ReadMenu(PAL_SystemMenu_OnItemChange, rgItems, nSystemMenuItem, iDefault, MENUITEM_COLOR);
 
    if (wReturnValue == MENUITEM_VALUE_CANCELLED)
    {

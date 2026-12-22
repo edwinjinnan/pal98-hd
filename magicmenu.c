@@ -123,7 +123,7 @@ PAL_MagicSelectionMenuUpdate(
    if (g_iCurrentItem + item_delta < 0)
       g_iCurrentItem = 0;
    else if (g_iCurrentItem + item_delta >= g_iNumMagic)
-      g_iCurrentItem = g_iNumMagic-1;
+      g_iCurrentItem = SDL_max(g_iNumMagic - 1, 0);   // 一个法术都没有时停在 0，不能是 -1
    else
       g_iCurrentItem += item_delta;
 
@@ -423,6 +423,14 @@ PAL_MagicSelectionMenuInit(
 
          g_iNumMagic++;
       }
+   }
+
+   //
+   // 一个法术都没有：第 0 项可能还留着上一个角色的法术，清掉，免得显示出来、还能被选中
+   //
+   if (g_iNumMagic == 0)
+   {
+      SDL_zero(rgMagicItem[0]);
    }
 
    //

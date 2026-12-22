@@ -122,7 +122,7 @@ PAL_ItemSelectMenuUpdate(
    if (gpGlobals->iCurInvMenuItem + item_delta < 0)
       gpGlobals->iCurInvMenuItem = 0;
    else if (gpGlobals->iCurInvMenuItem + item_delta >= g_iNumInventory)
-      gpGlobals->iCurInvMenuItem = g_iNumInventory-1;
+      gpGlobals->iCurInvMenuItem = SDL_max(g_iNumInventory - 1, 0);   // 空背包停在 0，不能是 -1
    else
       gpGlobals->iCurInvMenuItem += item_delta;
 

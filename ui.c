@@ -488,7 +488,7 @@ PAL_ReadMenu(
 
    if (lpfnMenuItemChanged != NULL)
    {
-      (*lpfnMenuItemChanged)(rgMenuItem[wDefaultItem].wValue);
+      (*lpfnMenuItemChanged)(rgMenuItem[wCurrentItem].wValue);
    }
 
    g_iMenuTouchIdx = -1;
