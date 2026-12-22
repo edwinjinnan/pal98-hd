@@ -16,9 +16,11 @@ $crt = if ($Configuration -eq 'Debug') { 'MultiThreadedDebug' } else { 'MultiThr
 $vscrt = if ($Configuration -eq 'Debug') { 'mtd' } else { 'mt' }
 New-Item -ItemType Directory -Force $out, $work | Out-Null
 
-function Run([string]$exe) {
-    & $exe @args
-    if ($LASTEXITCODE -ne 0) { throw "$exe $args 失败（$LASTEXITCODE）" }
+# 不写命名参数：PowerShell 认参数名缩写，声明了 $exe 就会把传给 dxc 的 -E 吃掉
+function Run {
+    $exe, $rest = $args
+    & $exe @rest
+    if ($LASTEXITCODE -ne 0) { throw "$args 失败（$LASTEXITCODE）" }
 }
 
 # 着色器：spirv-cross 转好的 HLSL（shaders/gpu_hd/compile_hd_shaders.sh 生成，在仓库里）→ DXIL
