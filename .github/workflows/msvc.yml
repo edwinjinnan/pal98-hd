@@ -47,7 +47,7 @@ jobs:
         msbuild /nologo /m sdlpal.sln /p:Configuration=Release /p:Platform=x64
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         mkdir ../deploy/, package/licenses
-        cp x64\Release\sdlpal.exe package
+        cp x64\Release\sdlpal.exe, x64\Release\SDL3.dll package
         cp ../LICENSE package/licenses/SDLPAL.txt
         cp ../3rd/SDL/LICENSE.txt package/licenses/SDL.txt
         cp ../3rd/dav1d/COPYING package/licenses/dav1d.txt
