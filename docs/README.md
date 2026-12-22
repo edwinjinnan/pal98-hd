@@ -79,6 +79,7 @@ For build environment inspiration, you can review our [CI scripts](https://www.g
 
   * **Visual Studio:** - For **Desktop**, open `win32/sdlpal.sln` in Visual Studio 2017 or later.
       - For **UWP**, open `winrt/SDLPal.UWP.sln`.
+      - For the **HD resource pack** (x64 only), first run `powershell -File win32\build_deps.ps1` (Visual Studio 2022 or later; needs `nasm`, and `meson` / `ninja` from pip). Without it the build has no HD support.
   * **MinGW:**
       - **Windows CMD:** `cd win32 && make -f Makefile.mingw`
       - **MSYS:** `cd win32 && make`
