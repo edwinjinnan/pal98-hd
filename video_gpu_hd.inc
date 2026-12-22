@@ -3091,7 +3091,7 @@ VIDEO_GPU_HDDrawBatch(
       SDL_GPUBufferBinding          vertices;
       SDL_GPUTextureSamplerBinding  samplers[5];
       SDL_GPURenderPass            *pPass;
-      float                         rgUniform[4];
+      float                         rgUniform[8];     // 同 sprite_hd.vert 的 Target（std140，补齐到 32 字节）
 
       SDL_zero(target);
       target.texture = pTarget->pHD;
@@ -3115,36 +3115,25 @@ VIDEO_GPU_HDDrawBatch(
       rgUniform[0] = (float)(pTarget->pSurface->w * s);
       rgUniform[1] = (float)(pTarget->pSurface->h * s);
       rgUniform[2] = (float)s;
-      rgUniform[3] = 0.0f;
-      SDL_PushGPUVertexUniformData(pCommands, 0, rgUniform, sizeof(rgUniform));
+      rgUniform[3] = rgUniform[6] = rgUniform[7] = 0.0f;
 
       pPass = SDL_BeginGPURenderPass(pCommands, &target, 1, NULL);
       SDL_BindGPUGraphicsPipeline(pPass, gHD.pSpritePipeline);
       SDL_BindGPUVertexBuffers(pPass, 0, &vertices, 1);
       SDL_BindGPUFragmentSamplers(pPass, 0, samplers, 5);
       //
-      // 偏移相同的一段一起画，靠挪视口实现。偏移只往左上（<= 0），画布放大一圈（MARGIN），右下角才不会空出一条
+      // 偏移相同的一段一起画，偏移交给顶点着色器（不能挪视口：视口超出贴图，SDL 调试模式会弹断言）
       //
       for (i = 0; i < gGPU.nInstances; )
       {
-         enum { MARGIN = 2 * HD_MAX_SCALE };
-         SDL_GPUViewport viewport;
-         int             dx = gHD.rgSub[i][0], dy = gHD.rgSub[i][1], j = i + 1;
-         int             m = (dx != 0 || dy != 0) ? MARGIN : 0;
+         int dx = gHD.rgSub[i][0], dy = gHD.rgSub[i][1], j = i + 1;
 
          while (j < gGPU.nInstances && gHD.rgSub[j][0] == dx && gHD.rgSub[j][1] == dy)
          {
             j++;
          }
-         SDL_zero(viewport);
-         viewport.x = (float)dx;
-         viewport.y = (float)dy;
-         viewport.w = (float)(pTarget->pSurface->w * s + m);
-         viewport.h = (float)(pTarget->pSurface->h * s + m);
-         viewport.max_depth = 1.0f;
-         SDL_SetGPUViewport(pPass, &viewport);
-         rgUniform[0] = viewport.w;
-         rgUniform[1] = viewport.h;
+         rgUniform[4] = (float)dx;
+         rgUniform[5] = (float)dy;
          SDL_PushGPUVertexUniformData(pCommands, 0, rgUniform, sizeof(rgUniform));
          if (gHD.pGlyphEdgePipeline == NULL)
          {

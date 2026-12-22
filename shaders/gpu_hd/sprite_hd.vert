@@ -21,6 +21,7 @@ layout(set = 1, binding = 0) uniform Target
     vec2  u_targetSize;   // 高清目标的像素尺寸
     float u_scale;
     float u_unused;
+    vec2  u_offset;       // 整批再挪这么多高清像素（地图插帧用）
 };
 
 void main()
@@ -28,7 +29,7 @@ void main()
     vec2 corner = vec2(gl_VertexIndex & 1, (gl_VertexIndex >> 1) & 1);
     vec2 pad = vec2(a_pad);
     vec2 span = vec2(a_size) * u_scale + 2.0 * pad;      // 高清像素：四边形和图集里取的那块一样大
-    vec2 pos = vec2(a_dst) * u_scale - pad + corner * span;
+    vec2 pos = vec2(a_dst) * u_scale - pad + corner * span + u_offset;
     v_src = vec2(a_src) + corner * vec2(a_size);         // 只给没有高清图的实例、地块用，它们没有外扩
     v_hd = vec2(a_hd) + corner * span;
     v_fill = vec2(a_fill) + corner * span;
