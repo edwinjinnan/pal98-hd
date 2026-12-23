@@ -115,6 +115,7 @@
 		B7F0C0D02E5A000100000011 /* autoplay.c in Sources */ = {isa = PBXBuildFile; fileRef = B7F0C0D02E5A000100000012 /* autoplay.c */; };
 		B7F0C0D02E5A000100000013 /* uibattle_modern.c in Sources */ = {isa = PBXBuildFile; fileRef = B7F0C0D02E5A000100000014 /* uibattle_modern.c */; };
 		C63DF68B1EC50B7300C778B8 /* util.mm in Sources */ = {isa = PBXBuildFile; fileRef = C63DF68A1EC50B7300C778B8 /* util.mm */; };
+		98AD000000000000000000A1 /* hdinstall.m in Sources */ = {isa = PBXBuildFile; fileRef = 98AD000000000000000000A2 /* hdinstall.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
 		C650609620F653B300397B73 /* glslp.c in Sources */ = {isa = PBXBuildFile; fileRef = C650609420F653B300397B73 /* glslp.c */; };
 		C65BC11D1CFAF1780037E9A2 /* overlay.c in Sources */ = {isa = PBXBuildFile; fileRef = C65BC11C1CFAF1780037E9A2 /* overlay.c */; };
 		C65BC11F1CFAF7790037E9A2 /* audio.c in Sources */ = {isa = PBXBuildFile; fileRef = C65BC11E1CFAF7790037E9A2 /* audio.c */; };
@@ -567,6 +568,7 @@
 		C6399926204557B4005B20CE /* mini_glloader.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = mini_glloader.c; sourceTree = "<group>"; };
 		C6399927204557B4005B20CE /* mini_glloader.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = mini_glloader.h; sourceTree = "<group>"; };
 		C63DF68A1EC50B7300C778B8 /* util.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = util.mm; sourceTree = "<group>"; };
+		98AD000000000000000000A2 /* hdinstall.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = hdinstall.m; sourceTree = "<group>"; };
 		C650609420F653B300397B73 /* glslp.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = glslp.c; sourceTree = "<group>"; };
 		C650609520F653B300397B73 /* glslp.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = glslp.h; sourceTree = "<group>"; };
 		C65BC11C1CFAF1780037E9A2 /* overlay.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = overlay.c; sourceTree = "<group>"; };
@@ -951,6 +953,7 @@
 			isa = PBXGroup;
 			children = (
 				C63DF68A1EC50B7300C778B8 /* util.mm */,
+				98AD000000000000000000A2 /* hdinstall.m */,
 				716EB9C60D77340300D5DE1F /* sdlpal.icns */,
 				8D1107310486CEB800E47090 /* Info.plist */,
 				089C165CFE840E0CC02AAC07 /* InfoPlist.strings */,
@@ -1941,6 +1944,7 @@
 				C6CFDD5023A858B800DEB8F9 /* opus_info.c in Sources */,
 				C6D61D642619A20C000622C2 /* instrum.c in Sources */,
 				C63DF68B1EC50B7300C778B8 /* util.mm in Sources */,
+				98AD000000000000000000A1 /* hdinstall.m in Sources */,
 				C6CFDCD323A858B800DEB8F9 /* LPC_analysis_filter.c in Sources */,
 				C6D61DA92619A241000622C2 /* midi_tsf.c in Sources */,
 				C6CFDCCC23A858B800DEB8F9 /* tables_pulses_per_block.c in Sources */,
@@ -2054,9 +2058,21 @@
 				INFOPLIST_FILE = Info.plist;
 				INSTALL_PATH = "$(HOME)/Applications";
 				LD_RUNPATH_SEARCH_PATHS = "$(LD_RUNPATH_SEARCH_PATHS_$(IS_MACCATALYST)) @executable_path/../Frameworks";
-				MACOSX_DEPLOYMENT_TARGET = "$(RECOMMENDED_MACOSX_DEPLOYMENT_TARGET)";
-				OTHER_LDFLAGS = "-Wl,-weak_framework,Metal";
-				PRODUCT_BUNDLE_IDENTIFIER = io.github.sdlpal;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				OTHER_LDFLAGS = (
+					"-Wl,-weak_framework,Metal",
+					"-framework",
+					AVFoundation,
+					"-framework",
+					CoreMedia,
+					"-framework",
+					ImageIO,
+					"-framework",
+					QuartzCore,
+					"-framework",
+					UniformTypeIdentifiers,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.jhz.pal98hd.mac;
 				PRODUCT_NAME = Pal;
 				WRAPPER_EXTENSION = app;
 				ZERO_LINK = YES;
@@ -2092,9 +2108,21 @@
 				INFOPLIST_FILE = Info.plist;
 				INSTALL_PATH = "$(HOME)/Applications";
 				LD_RUNPATH_SEARCH_PATHS = "$(LD_RUNPATH_SEARCH_PATHS_$(IS_MACCATALYST)) @executable_path/../Frameworks";
-				MACOSX_DEPLOYMENT_TARGET = "$(RECOMMENDED_MACOSX_DEPLOYMENT_TARGET)";
-				OTHER_LDFLAGS = "-Wl,-weak_framework,Metal";
-				PRODUCT_BUNDLE_IDENTIFIER = io.github.sdlpal;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				OTHER_LDFLAGS = (
+					"-Wl,-weak_framework,Metal",
+					"-framework",
+					AVFoundation,
+					"-framework",
+					CoreMedia,
+					"-framework",
+					ImageIO,
+					"-framework",
+					QuartzCore,
+					"-framework",
+					UniformTypeIdentifiers,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.jhz.pal98hd.mac;
 				PRODUCT_NAME = Pal;
 				WRAPPER_EXTENSION = app;
 			};

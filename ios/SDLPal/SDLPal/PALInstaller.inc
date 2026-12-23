@@ -1,6 +1,7 @@
 //
 // 单文件 IPA 首次启动转换（2026-12-12，用户选「首次启动转换一次」方案 + Q 版全家福等待界面）。
 // 被 SDLPal_AppDelegate.m 包含（不改 Xcode 工程文件；打包脚本 tools/make_ipa.sh 把资料包拷进 .app）。
+// Mac 版（2026-12-22）的 macos/hdinstall.m 也包含它：读包、转换、小字两边共用，等待界面各写各的（文件后半只给 iOS）。
 //
 // App 包：game/（原版游戏文件）、hd2d_pack/（压缩美术包，tools/build_release.py 生成）、install_bg.jpg（等待界面底图）。
 // 输出：Library/Application Support/hd2d/，完成后写 .installed（内容 = manifest 版本号）。
@@ -105,7 +106,11 @@ static uint64_t PALRd64(const uint8_t *p) { return (uint64_t)PALRd32(p) | (uint6
 
 + (NSString *)supportDir
 {
-    return [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) firstObject];
+    NSString *dir = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) firstObject];
+#if TARGET_OS_OSX
+    dir = [dir stringByAppendingPathComponent:@"Pal98HD"];       // Mac 上这个目录是所有 App 共用的，要自己分一层
+#endif
+    return dir;
 }
 + (NSString *)outDir { return [[self supportDir] stringByAppendingPathComponent:@"hd2d"]; }
 + (NSString *)gameDir { return [[self supportDir] stringByAppendingPathComponent:@"game"]; }
@@ -348,11 +353,13 @@ static int PALConvertVideo(NSString *src, NSString *dir, int expect, void (^tick
         if (scoped) [url stopAccessingSecurityScopedResource];
         if (ok) {
             [ver writeToFile:[outDir stringByAppendingPathComponent:@".installed"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+#if !TARGET_OS_OSX      // Mac 没有沙盒，「家目录」是玩家整个用户目录：删了就是删玩家下载的原件
             // 包在本 App 自己的目录里（拖进文稿的、选择器复制进来的、隔空投送 / 「文件」App 打开时系统复制进来的）：
             // 装完删掉，省 1.9G。「文件」App 里别处的原件不动（2026-12-12 改成复制模式后，副本落在 tmp/…-Inbox，原来的判断漏了它）
             NSString *home = [[NSHomeDirectory() stringByResolvingSymlinksInPath] stringByAppendingString:@"/"];
             NSString *path = [url.path stringByResolvingSymlinksInPath];
             if ([path hasPrefix:home]) [fm removeItemAtURL:url error:nil];
+#endif
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             progress(1.0);
@@ -362,30 +369,7 @@ static int PALConvertVideo(NSString *src, NSString *dir, int expect, void (^tick
 }
 @end
 
-// ---------------------------------------------------------------------------------------------------------------------
-// 等待界面：全家福底图完整显示（两侧用同一张图模糊放大铺满），桃花瓣缓缓飘落，底部金色卷轴进度条 + 轮换的趣味小字。
-// ---------------------------------------------------------------------------------------------------------------------
-@interface PALInstallViewController : UIViewController
-@property (nonatomic, strong) UIView *track, *fill, *glow;
-@property (nonatomic, strong) UILabel *label, *tip;
-@property (nonatomic) double fraction;
-@property (nonatomic, strong) NSTimer *tipTimer;
-@property (nonatomic, weak) CAGradientLayer *shadeLayer;
-@property (nonatomic, strong) UIButton *pickButton;
-@property (nonatomic) BOOL importMode;
-@property (nonatomic, copy) void (^onPick)(void);
-- (void)showImport:(NSString *)message onPick:(void (^)(void))onPick;
-- (void)showProgress;
-@property (nonatomic) NSUInteger tipIndex;
-@property (nonatomic, strong) NSMutableArray<NSString *> *tipOrder;
-@end
-
-@implementation PALInstallViewController
-
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
-- (BOOL)prefersStatusBarHidden { return YES; }
-- (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
-
+// 等待时轮换的趣味小字
 static NSArray<NSString *> *PALTips(void)
 {
     // 一次等待约 1.5 分钟（iPhone 17 Pro Max 实测 1 分 38 秒）× 每 3.5 秒一句 ≈ 28 句；备 40 句，洗牌后不重复
@@ -430,6 +414,31 @@ static NSArray<NSString *> *PALTips(void)
              @"拜月教主收碗时打碎了一个盘子",
              @"灵儿：大家慢慢吃，锅里还有很多"];
 }
+
+#if !TARGET_OS_OSX
+// ---------------------------------------------------------------------------------------------------------------------
+// 等待界面：全家福底图完整显示（两侧用同一张图模糊放大铺满），桃花瓣缓缓飘落，底部金色卷轴进度条 + 轮换的趣味小字。
+// ---------------------------------------------------------------------------------------------------------------------
+@interface PALInstallViewController : UIViewController
+@property (nonatomic, strong) UIView *track, *fill, *glow;
+@property (nonatomic, strong) UILabel *label, *tip;
+@property (nonatomic) double fraction;
+@property (nonatomic, strong) NSTimer *tipTimer;
+@property (nonatomic, weak) CAGradientLayer *shadeLayer;
+@property (nonatomic, strong) UIButton *pickButton;
+@property (nonatomic) BOOL importMode;
+@property (nonatomic, copy) void (^onPick)(void);
+- (void)showImport:(NSString *)message onPick:(void (^)(void))onPick;
+- (void)showProgress;
+@property (nonatomic) NSUInteger tipIndex;
+@property (nonatomic, strong) NSMutableArray<NSString *> *tipOrder;
+@end
+
+@implementation PALInstallViewController
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
+- (BOOL)prefersStatusBarHidden { return YES; }
+- (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 
 - (void)viewDidLoad
 {
@@ -606,3 +615,4 @@ static NSArray<NSString *> *PALTips(void)
 
 - (void)dealloc { [self.tipTimer invalidate]; }
 @end
+#endif   // !TARGET_OS_OSX

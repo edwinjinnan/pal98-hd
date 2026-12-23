@@ -33,11 +33,27 @@
 #  define PAL_HAS_SDLCD         1
 # endif
 
-# define PAL_PREFIX            "./"
-# define PAL_SAVE_PREFIX       "./"
+// 游戏文件、高清美术、存档都在 ~/Library/Application Support/Pal98HD，由资源包导入（2026-12-22，macos/hdinstall.m）
+# define PAL_PREFIX            UTIL_BasePath()
+# define PAL_SAVE_PREFIX       UTIL_SavePath()
+# define PAL_CONFIG_PREFIX     UTIL_SavePath()
+# define PAL_HD_ART_PREFIX     UTIL_HDArtPath()
+# define PAL_HAS_PLATFORM_IMAGE 1
+# define PAL_DEFAULT_LOGFILE   "sdlpal.log"         // 默认写日志（save/sdlpal.log，每次启动清空），同安卓和 Windows
+#ifdef __cplusplus
+extern "C" {
+#endif
+const char *UTIL_BasePath(void);
+const char *UTIL_SavePath(void);
+const char *UTIL_HDArtPath(void);
+#ifdef __cplusplus
+}
+#endif
 
-# define PAL_DEFAULT_WINDOW_WIDTH   640
-# define PAL_DEFAULT_WINDOW_HEIGHT  400
+# define PAL_HAS_SCENE_SIZE    1                   // 画布按 UTIL_SceneSize（util.mm）的可用区域算
+
+# define PAL_DEFAULT_WINDOW_WIDTH   1280
+# define PAL_DEFAULT_WINDOW_HEIGHT  800
 
 # if SDL_VERSION_ATLEAST(2,0,0)
 #  define PAL_VIDEO_INIT_FLAGS  (SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | (gConfig.fFullScreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) | SDL_WINDOW_ALLOW_HIGHDPI)

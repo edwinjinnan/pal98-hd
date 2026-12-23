@@ -209,9 +209,10 @@ VIDEO_ChooseCanvas(
    }
 #endif
 
-#if defined(SDL_PLATFORM_IOS)
+#if defined(SDL_PLATFORM_IOS) || defined(PAL_HAS_SCENE_SIZE)
    {
       //
+      // Mac 全屏（PAL_HAS_SCENE_SIZE，2026-12-22）：带刘海的屏幕，全屏窗口在刘海下面，比整屏矮一条，按整屏算左右会有黑边。
       // iOS 场景模式（2026-12-12）：按游戏所在场景的大小定比例。iPhone Duo 的「主屏幕」是外屏，内屏打开时用它算会差出黑边
       //
       extern BOOL UTIL_SceneSize(double *pw, double *ph);
