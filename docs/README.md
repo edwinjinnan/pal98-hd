@@ -91,7 +91,9 @@ Run `cd unix && make`. Ensure SDL 2.0 development files are installed. The execu
 
 ### macOS
 
-Open `Pal.xcodeproj` with Xcode and build. Ensure the SDL framework is installed in `/Library/Frameworks`.
+Open `macos/Pal.xcodeproj` with Xcode and build (SDL is built from the `3rd/SDL` submodule). Requires macOS 13 or later; both Apple silicon and Intel are supported.
+
+On first launch the app asks for the HD resource pack (`.pal98pak`): pick it, drop it on the window, or double-click it in Finder. Game files, HD art and saves live in `~/Library/Application Support/Pal98HD` (`game/`, `hd2d/`, `save/`).
 
 ### iOS
 
