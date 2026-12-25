@@ -285,3 +285,10 @@ emscripten/*.cpp
 
 # win32/build_deps.ps1 的产物
 win32/deps/
+
+# 本地原版游戏数据与运行目录（版权内容，不进 git）
+/game/
+/hd2d/
+/dump/
+/play/
+/save/
