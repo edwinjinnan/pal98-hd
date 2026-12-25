@@ -7,6 +7,8 @@
 按下面的步骤做，就可以运行游戏、改设置、改贴图/文本/音乐，再重新打包。  
 `game/`、`hd2d/`、`play/`、`dump/` 都是本机目录，已经写进 `.gitignore`，不要提交进 git。
 
+系统学习仓库结构、每个工具和修改方法，见 `README-学习手册.md`。
+
 ---
 
 ## 0. 先认目录
@@ -18,7 +20,8 @@
 | `play\sdlpal.cfg` | 窗口、路径、语言、GPU 等设置 | 改设置先改这个 |
 | `play\sdlpal.log` | 启动日志 | 出问题先看这个 |
 | `game\` | 原版 98 游戏数据 | 改文本、AVI、音乐、原版 MKF |
-| `hd2d\` | 高清贴图包（现在还没有） | 改高清人物、地图、界面 |
+| `hd2d\` | 高清贴图包 | 改高清人物、地图、界面 |
+| `play\hd2d` | 指向 `hd2d\` 的目录联接 | 让双击 `play\sdlpal.exe` 时能找到高清包 |
 | `dump\` | 从 MKF 拆出来的原图 | 查看、导出 PNG |
 | `pal98hd\tools\` | 拆包、转文本、出联系表的脚本 | 改资源时用 |
 | `win32\sdlpal.sln` | Visual Studio 工程 | 改引擎代码后重新编译 |
@@ -39,7 +42,7 @@
 2. 确认这 3 个文件都在：`sdlpal.exe`、`SDL3.dll`、`sdlpal.cfg`
 3. 双击 `sdlpal.exe`
 
-现在没有高清包，游戏会走**原版画面**。这是正常的。
+现在已经接上 `hd2d` 高清包。启动成功时，`play\sdlpal.log` 里应有 `[HD] scale 4`。游戏里按 `Tab` 可在高清和原版画面之间切换。
 
 ### 1.2 用 PowerShell 启动
 
@@ -306,36 +309,21 @@ print('done')
 高清层不改 MKF。引擎按“原图像素内容指纹”去 `hd2d` 里找替换图。  
 所以：**改高清图，不用重封 MKF；改完 PNG 后重启游戏就能看。**
 
-当前仓库还没有 `hd2d\`。你可以从已有高清包拷进来，或自己新建。
+当前仓库已经有 `hd2d\`。`play\hd2d` 是指向它的目录联接，改 `hd2d\` 里的图即可。
 
-### 5.1 放入高清包
+### 5.1 确认高清包已经接上
 
-任选一种：
-
-**做法 A：放到仓库根目录**
-
-把高清包整个放到：
-
-`C:\Users\edwin\OneDrive\桌面\pal98-hd\hd2d`
-
-然后启动前设置：
-
-```powershell
-cd C:\Users\edwin\OneDrive\桌面\pal98-hd\play
-$env:SDLPAL_HD_SCALE = "4"
-$env:SDLPAL_HD_ART = "C:\Users\edwin\OneDrive\桌面\pal98-hd\hd2d"
-.\sdlpal.exe
-```
-
-**做法 B：放到运行目录旁边**
-
-把高清包放到 `play\hd2d`。Windows 下更稳妥的是仍用做法 A 的 `SDLPAL_HD_ART`。
+高清包已经在 `hd2d\`，`play\hd2d` 指向同一份文件。直接双击 `play\sdlpal.exe` 即可。
 
 启动成功时，`play\sdlpal.log` 里应有类似：
 
 ```text
-[HD] scale 4, .... pictures in ...
+[HD] scale 4, 6160 pictures in ./hd2d
+[HD] 3615 glyphs
+[HD] UI layer ready
 ```
+
+如果以后换了一份新的高清包，仍然放到仓库根目录的 `hd2d\`，不要只改 `play\hd2d` 里的单个文件却忘了它们是同一份。
 
 ### 5.2 高清包里每类文件在哪
 

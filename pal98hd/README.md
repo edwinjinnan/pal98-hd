@@ -5,6 +5,7 @@
 ## 目录
 - 仓库根目录：引擎源码（SDLPAL + 本项目改动）。iOS 工程在 `ios/SDLPal`。
 - `README-本机操作.md`：Windows 本机运行、改设置、改贴图/文本、封包的逐步说明。
+- `README-学习手册.md`：仓库结构、文件对照、全部工具和修改步骤，面向学习。
 - `pal98hd/HANDOFF.md`：完整的开发交接记录（做法、开关、坑），**先读它**。
 - `pal98hd/tools/`：美术生产与验证脚本（Python，快照；路径按原项目根目录 `~/pal98-hd` 写的）。
 - `pal98hd/sdl-metal-simulator.patch`：对 `3rd/SDL` 子模块的本地补丁（只为 iOS 模拟器 Metal，真机和其他平台不需要）。
