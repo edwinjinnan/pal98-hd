@@ -1,15 +1,15 @@
 [submodule "3rd/googletest"]
 	path = 3rd/googletest
-	url = ../googletest
+	url = https://github.com/sdlpal/googletest.git
 [submodule "3rd/SDL"]
 	path = 3rd/SDL
 	url = https://github.com/libsdl-org/SDL.git
 [submodule "3rd/mingw-std-threads"]
 	path = 3rd/mingw-std-threads
-	url = ../mingw-std-threads.git
+	url = https://github.com/sdlpal/mingw-std-threads.git
 [submodule "scripts"]
 	path = scripts
-	url = ../scripts.git
+	url = https://github.com/sdlpal/scripts.git
 [submodule "3rd/dav1d"]
 	path = 3rd/dav1d
 	url = https://github.com/videolan/dav1d.git
